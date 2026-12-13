@@ -35,7 +35,7 @@ function createTestApp({ db, clock }) {
   const auth = createDevAuth({ db, clock });
   const api = express.Router();
   api.use(auth.router);
-  api.use(createMartinRouter({ db, clock, auth }));
+  api.use(createMartinRouter({ db, clock, auth, hashPassword }));
   app.use('/api/v1', api);
   app.use(martinErrorHandler);
   return app;

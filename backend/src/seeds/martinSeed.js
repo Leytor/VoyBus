@@ -18,6 +18,8 @@
  *     Si se omite, los conductores se crean sin contrasena (no podran iniciar sesion).
  */
 
+const { applyOperationsUpgrade } = require('../modules/martin-common/operations.upgrade');
+
 const VEHICLES = [
   { code: 'VB-001', plate: 'DMVB01', capacity: 60, status: 'operational' },
   { code: 'VB-002', plate: 'DMVB02', capacity: 60, status: 'operational' },
@@ -34,11 +36,11 @@ const VEHICLES = [
 ];
 
 const DRIVERS = [
-  { email: 'conductor1.demo@voybus.local', fullName: 'Conductor Demo 1', enabled: 1, vehicle: 'VB-001' },
-  { email: 'conductor2.demo@voybus.local', fullName: 'Conductor Demo 2', enabled: 1, vehicle: 'VB-002' },
-  { email: 'conductor3.demo@voybus.local', fullName: 'Conductor Demo 3', enabled: 1, vehicle: 'VB-003' },
-  { email: 'conductor4.demo@voybus.local', fullName: 'Conductor Demo 4', enabled: 1, vehicle: 'VB-004' },
-  { email: 'conductor5.demo@voybus.local', fullName: 'Conductor Demo 5', enabled: 0, vehicle: null },
+  { email: 'conductor1.demo@voybus.local', fullName: 'Conductor Demo 1', enabled: 1, vehicle: 'VB-001', code: 'COND-001', phone: '+56 9 0000 0001' },
+  { email: 'conductor2.demo@voybus.local', fullName: 'Conductor Demo 2', enabled: 1, vehicle: 'VB-002', code: 'COND-002', phone: '+56 9 0000 0002' },
+  { email: 'conductor3.demo@voybus.local', fullName: 'Conductor Demo 3', enabled: 1, vehicle: 'VB-003', code: 'COND-003', phone: '+56 9 0000 0003' },
+  { email: 'conductor4.demo@voybus.local', fullName: 'Conductor Demo 4', enabled: 1, vehicle: 'VB-004', code: 'COND-004', phone: '+56 9 0000 0004' },
+  { email: 'conductor5.demo@voybus.local', fullName: 'Conductor Demo 5', enabled: 0, vehicle: null, code: 'COND-005', phone: null },
 ];
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -68,6 +70,16 @@ async function seedDrivers(db, hashPassword, driverPassword) {
       [d.fullName, d.email, passwordHash, d.enabled],
     );
     created += result.changes;
+    // ADM-02: identificador unico y contacto (ficticios). No pisa datos editados por el admin.
+    const user = await db.get('SELECT id FROM users WHERE email = ?', [d.email]);
+    if (user) {
+      await db.run(
+        `INSERT INTO driver_profiles (user_id, employee_code, phone) VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET employee_code = excluded.employee_code, phone = excluded.phone
+          WHERE driver_profiles.employee_code LIKE 'CON-%'`,
+        [user.id, d.code, d.phone],
+      );
+    }
   }
   return created;
 }
@@ -146,6 +158,7 @@ async function seedShifts(db, now) {
 async function runMartinSeed({ db, hashPassword, driverPassword, clock } = {}) {
   if (!db) throw new Error('[martinSeed] Falta el adaptador db.');
   const now = clock ? clock.now() : new Date();
+  applyOperationsUpgrade(db);
   const vehicles = await seedVehicles(db);
   const drivers = await seedDrivers(db, hashPassword, driverPassword);
   const shifts = await seedShifts(db, now);

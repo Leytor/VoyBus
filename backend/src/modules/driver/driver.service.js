@@ -4,8 +4,10 @@ const { notFound, forbidden, conflict, unprocessable } = require('../martin-comm
 const { loadShifts, loadShift } = require('../martin-common/shifts.repository');
 const { isIsoUtc, isFiniteNumber, toIso } = require('../martin-common/validate');
 const { evaluateProgress, haversineMeters } = require('./tripProgress');
-
-const ASSIGNABLE_VEHICLE_STATUS = ['operational', 'operational_with_notes'];
+const { applyOperationsUpgrade } = require('../martin-common/operations.upgrade');
+const { ASSIGNABLE_VEHICLE_STATUS } = require('../martin-common/labels');
+const { createNotificationsService } = require('../notifications/notifications.service');
+const { createShiftComplianceService, parseCondition } = require('./shiftCompliance.service');
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
@@ -13,7 +15,10 @@ const HOUR_MS = 60 * 60 * 1000;
  * Toda escritura que cambia varias tablas se ejecuta en una transaccion.
  */
 function createDriverService({ db, clock, config }) {
+  applyOperationsUpgrade(db);
   const nowIso = () => clock.now().toISOString();
+  const notifications = createNotificationsService({ db, clock, config });
+  const compliance = createShiftComplianceService({ db, clock }, notifications);
 
   // ---------------------------------------------------------------- turnos
 
@@ -42,7 +47,12 @@ function createDriverService({ db, clock, config }) {
     return shift;
   }
 
-  async function startShift(actor, shiftId) {
+  /**
+   * Inicia el turno (hora real) y, si se envia, registra el estado en que el
+   * conductor recibe el vehiculo (VEH-03). La app siempre lo envia.
+   */
+  async function startShift(actor, shiftId, body = {}) {
+    const handover = parseCondition(body, { required: false });
     await db.transaction(async () => {
       const shift = await getOwnShift(actor, shiftId);
       if (shift.status === 'active') throw conflict('SHIFT_ALREADY_ACTIVE', 'El turno ya está iniciado.');
@@ -71,11 +81,14 @@ function createDriverService({ db, clock, config }) {
         `UPDATE shifts SET status = 'active', actual_start_at = ? WHERE id = ? AND status = 'scheduled'`,
         [nowIso(), shiftId],
       );
+      if (handover) await compliance.saveCondition(actor, shift, 'start', handover);
     });
     return loadShift(db, clock.now(), shiftId);
   }
 
-  async function finishShift(actor, shiftId) {
+  /** Finaliza el turno (hora real) y registra el estado de entrega del vehiculo si se envia. */
+  async function finishShift(actor, shiftId, body = {}) {
+    const handover = parseCondition(body, { required: false });
     await db.transaction(async () => {
       const shift = await getOwnShift(actor, shiftId);
       if (shift.status !== 'active') throw conflict('SHIFT_NOT_ACTIVE', 'El turno no está en curso.');
@@ -93,6 +106,7 @@ function createDriverService({ db, clock, config }) {
         `UPDATE shifts SET status = 'completed', actual_end_at = ? WHERE id = ? AND status = 'active'`,
         [nowIso(), shiftId],
       );
+      if (handover) await compliance.saveCondition(actor, shift, 'end', handover);
     });
     return loadShift(db, clock.now(), shiftId);
   }
@@ -190,6 +204,13 @@ function createDriverService({ db, clock, config }) {
         tripId = Number(result.lastInsertRowid);
       }
 
+      // Instantanea de la geometria (ADM-01): editar el recorrido no altera el viaje en curso.
+      const routeRow = await db.get('SELECT geometry_json FROM routes WHERE id = ?', [row.route_id]);
+      await db.run(
+        `INSERT OR REPLACE INTO trip_route_snapshots (trip_id, geometry_json, created_at) VALUES (?, ?, ?)`,
+        [tripId, routeRow ? routeRow.geometry_json : '[]', startedAt],
+      );
+
       // Instantanea del recorrido: cambios posteriores en route_stops no afectan este viaje.
       for (const stop of routeStops) {
         await db.run(
@@ -273,6 +294,11 @@ function createDriverService({ db, clock, config }) {
           WHERE trip_id = ? ORDER BY sampled_at DESC, id DESC LIMIT 1`,
         [tripId],
       );
+      // NTF-02: una brecha mayor al umbral de atraso indica perdida de GPS/conexion (un aviso por episodio).
+      const gapReference = previous ? previous.sampled_at : trip.started_at;
+      if (gapReference && sampleTime - Date.parse(gapReference) > config.staleAfterSeconds * 1000) {
+        await notifications.emitGpsLost(trip, gapReference);
+      }
       if (previous) {
         const prevTime = Date.parse(previous.sampled_at);
         if (sampleTime === prevTime) {
@@ -308,7 +334,12 @@ function createDriverService({ db, clock, config }) {
          FROM trip_stops WHERE trip_id = ? ORDER BY sequence`,
       [trip.id],
     );
-    const route = await db.get('SELECT geometry_json FROM routes WHERE id = ?', [trip.route_id]);
+    // Geometria fijada al iniciar el viaje; los viajes previos a Entrega 3 usan la del recorrido.
+    const route = await db.get(
+      `SELECT COALESCE((SELECT geometry_json FROM trip_route_snapshots WHERE trip_id = ?), r.geometry_json) AS geometry_json
+         FROM routes r WHERE r.id = ?`,
+      [trip.id, trip.route_id],
+    );
     const recentSamples = await db.all(
       `SELECT latitude, longitude, sampled_at AS sampledAt FROM trip_locations
         WHERE trip_id = ? ORDER BY sampled_at DESC, id DESC LIMIT ?`,
@@ -340,6 +371,7 @@ function createDriverService({ db, clock, config }) {
       );
     }
     await markNextRequests(trip.id, lastPassed);
+    await notifications.emitStopNext(trip.id);
     return lastPassed;
   }
 
@@ -371,6 +403,8 @@ function createDriverService({ db, clock, config }) {
           WHERE trip_id = ? AND status IN ('sent', 'next')`,
         [finishedAt, tripId],
       );
+      // NTF-01: aviso a quienes tenian una solicitud que no alcanzo su destino (antes de cerrar vinculos).
+      await notifications.emitTripFinishedEarly(tripId);
       const ended = await db.run(
         `UPDATE trip_links SET ended_at = ? WHERE trip_id = ? AND ended_at IS NULL`,
         [finishedAt, tripId],
@@ -394,6 +428,8 @@ function createDriverService({ db, clock, config }) {
     recordLocation,
     finishTrip,
     markNextRequests,
+    compliance,
+    notifications,
   };
 }
 

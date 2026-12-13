@@ -34,7 +34,36 @@ function computePunctuality(shift, now) {
   const earlyFinish = Boolean(
     shift.actual_end_at && plannedEnd - Date.parse(shift.actual_end_at) > toleranceMs,
   );
-  return { status, delayMinutes, earlyFinish };
+  const earlyFinishMinutes = earlyFinish
+    ? Math.round((plannedEnd - Date.parse(shift.actual_end_at)) / MINUTE_MS)
+    : 0;
+  return { status, delayMinutes, earlyFinish, earlyFinishMinutes };
+}
+
+function mapCondition(row) {
+  if (!row) return null;
+  return { condition: row.condition, notes: row.notes, recordedAt: row.recorded_at, driverUserId: row.driver_user_id };
+}
+
+/**
+ * VEH-03: estado de recepcion/entrega del bus, justificaciones e incidencias del turno.
+ * Las horas reales (actualStartAt/actualEndAt) nunca se reescriben con la justificacion.
+ */
+function mapCompliance(shiftId, extras) {
+  const conditions = extras.conditions.filter((c) => c.shift_id === shiftId);
+  return {
+    startCondition: mapCondition(conditions.find((c) => c.phase === 'start')),
+    endCondition: mapCondition(conditions.find((c) => c.phase === 'end')),
+    justifications: extras.justifications
+      .filter((j) => j.shift_id === shiftId)
+      .map((j) => ({ id: j.id, kind: j.kind, reason: j.reason, createdAt: j.created_at })),
+    incidents: extras.incidents
+      .filter((i) => i.shift_id === shiftId)
+      .map((i) => ({
+        id: i.id, category: i.category, description: i.description, status: i.status,
+        tripId: i.trip_id, createdAt: i.created_at,
+      })),
+  };
 }
 
 function mapTrip(row) {
@@ -60,7 +89,7 @@ function mapTrip(row) {
   };
 }
 
-function mapShift(shift, trips, now) {
+function mapShift(shift, trips, now, extras) {
   return {
     id: shift.id,
     status: shift.status,
@@ -78,6 +107,7 @@ function mapShift(shift, trips, now) {
       status: shift.vehicle_status,
     },
     trips: trips.map(mapTrip),
+    compliance: mapCompliance(shift.id, extras),
   };
 }
 
@@ -109,8 +139,17 @@ async function loadShifts(db, now, whereSql = '', params = [], tail = 'ORDER BY 
     `${TRIPS_SELECT} WHERE st.shift_id IN (${placeholders}) ORDER BY st.shift_id, st.sequence`,
     ids,
   );
+  const extras = {
+    conditions: await db.all(`SELECT * FROM shift_vehicle_conditions WHERE shift_id IN (${placeholders})`, ids),
+    justifications: await db.all(
+      `SELECT * FROM shift_justifications WHERE shift_id IN (${placeholders}) ORDER BY created_at, id`, ids,
+    ),
+    incidents: await db.all(
+      `SELECT * FROM incidents WHERE shift_id IN (${placeholders}) ORDER BY created_at DESC, id DESC`, ids,
+    ),
+  };
   return shifts.map((shift) =>
-    mapShift(shift, trips.filter((t) => t.shift_id === shift.id), now),
+    mapShift(shift, trips.filter((t) => t.shift_id === shift.id), now, extras),
   );
 }
 
