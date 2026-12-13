@@ -1,11 +1,5 @@
 import React from 'react';
-import {ActivityIndicator,View} from 'react-native';
-import {Redirect} from 'expo-router';
-import {AdminShiftsScreen} from '../../features/martin-index';
-import {useAuth} from '../../contexts/AuthContext';
-export default function Route() {
-  const {actor,ready}=useAuth();
-  if(!ready)return <View style={{flex:1,alignItems:'center',justifyContent:'center'}}><ActivityIndicator /></View>;
-  if(actor?.actorType!=='user'||actor.user.role!=='admin') return <Redirect href="/sign-in" />;
-  return <AdminShiftsScreen/>;
-}
+import {AdminMonitorScreen} from '../../features/martin-index';
+import {RequireRole} from '../../features/martin-common/RequireRole';
+import NotificationBell from '../../features/martin-common/NotificationBell';
+export default function Route(){return <RequireRole role="admin" title="Monitoreo" headerRight={()=><NotificationBell inbox="admin"/>}><AdminMonitorScreen/></RequireRole>;}
