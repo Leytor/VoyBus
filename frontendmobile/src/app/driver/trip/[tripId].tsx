@@ -1,11 +1,5 @@
 import React from 'react';
-import {ActivityIndicator,View} from 'react-native';
-import {Redirect} from 'expo-router';
 import {DriverTripScreen} from '../../../features/martin-index';
-import {useAuth} from '../../../contexts/AuthContext';
-export default function Route() {
-  const {actor,ready}=useAuth();
-  if(!ready)return <View style={{flex:1,alignItems:'center',justifyContent:'center'}}><ActivityIndicator /></View>;
-  if(actor?.actorType!=='user'||actor.user.role!=='driver') return <Redirect href="/sign-in" />;
-  return <DriverTripScreen/>;
-}
+import {RequireRole} from '../../../features/martin-common/RequireRole';
+import NotificationBell from '../../../features/martin-common/NotificationBell';
+export default function Route(){return <RequireRole role="driver" title="Viaje en curso" headerRight={()=><NotificationBell inbox="driver"/>}><DriverTripScreen/></RequireRole>;}

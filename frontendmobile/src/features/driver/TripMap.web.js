@@ -14,6 +14,6 @@ export default function TripMap({ position }) {
 }
 
 const styles = StyleSheet.create({
-  box: { height: 70, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
+  box: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
   text: { color: colors.muted, textAlign: 'center', paddingHorizontal: 16 },
 });

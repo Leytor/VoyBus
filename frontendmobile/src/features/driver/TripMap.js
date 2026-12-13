@@ -2,14 +2,14 @@ import { StyleSheet, Text, View } from 'react-native';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { colors } from '../martin-common/theme';
 
-/** Mapa del viaje del conductor: trazado, paraderos y posicion propia (movil). */
+/** Mapa del viaje del conductor a pantalla completa: trazado, paraderos y posicion propia (movil). */
 export default function TripMap({ geometry, stops, lastPassedSequence, requestedSequences, position, lineColor }) {
   const first = (geometry && geometry[0]) || (stops && stops[0]);
   const region = first
     ? { latitude: first.latitude, longitude: first.longitude, latitudeDelta: 0.06, longitudeDelta: 0.04 }
     : undefined;
   return (
-    <MapView style={styles.map} initialRegion={region} accessibilityLabel="Mapa del recorrido">
+    <MapView style={styles.map} initialRegion={region} accessibilityLabel="Mapa del recorrido" toolbarEnabled={false}>
       {geometry && geometry.length > 1 ? (
         <Polyline coordinates={geometry} strokeColor={lineColor || colors.secondary} strokeWidth={5} />
       ) : null}
@@ -39,7 +39,8 @@ export default function TripMap({ geometry, stops, lastPassedSequence, requested
 }
 
 const styles = StyleSheet.create({
-  map: { height: 260, width: '100%' },
+  // El mapa ocupa toda la pantalla del viaje (panel inferior plegable encima).
+  map: { ...StyleSheet.absoluteFillObject },
   stop: {
     width: 26,
     height: 26,
