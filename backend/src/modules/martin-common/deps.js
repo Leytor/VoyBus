@@ -30,6 +30,8 @@ function normalizeDeps(deps) {
   return {
     db,
     auth: deps.auth,
+    // ADM-02: hash de contrasenas de la autenticacion compartida (services/auth.js, sin editarlo).
+    hashPassword: deps.hashPassword || require('../../services/auth').hashPassword,
     clock: deps.clock || { now: () => new Date() },
     config: resolveConfig(deps.config),
   };
