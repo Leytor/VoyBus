@@ -4,8 +4,10 @@ const { notFound, conflict, unprocessable } = require('../martin-common/http');
 const { loadShifts, loadShift, findOverlappingShift } = require('../martin-common/shifts.repository');
 const { isIsoUtc, toIso } = require('../martin-common/validate');
 const { parseShiftPayload, validateSchedule } = require('./shifts.validation');
-
-const ASSIGNABLE_VEHICLE_STATUS = ['operational', 'operational_with_notes'];
+const { ASSIGNABLE_VEHICLE_STATUS } = require('../martin-common/labels');
+const { applyOperationsUpgrade } = require('../martin-common/operations.upgrade');
+const { localTime, recordAudit } = require('../martin-common/support');
+const { createNotificationsService } = require('../notifications/notifications.service');
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -13,7 +15,44 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * Validaciones transaccionales: solapamiento por conductor o vehiculo ([inicio, fin)),
  * conductor habilitado, vehiculo operativo, recorridos habilitados y horario de viajes.
  */
-function createShiftsService({ db, clock }) {
+function createShiftsService({ db, clock, config }) {
+  applyOperationsUpgrade(db);
+  const notifications = createNotificationsService({ db, clock, config });
+
+  /** NTF-02: texto que explica que informacion de la asignacion cambio. */
+  async function describeChanges(before, after) {
+    const parts = [];
+    if (before.vehicleId !== after.vehicleId) {
+      const [a, b] = await Promise.all([
+        db.get('SELECT code FROM vehicles WHERE id = ?', [before.vehicleId]),
+        db.get('SELECT code FROM vehicles WHERE id = ?', [after.vehicleId]),
+      ]);
+      parts.push(`vehículo ${a ? a.code : '—'} → ${b ? b.code : '—'}`);
+    }
+    if (before.plannedStartAt !== after.plannedStartAt || before.plannedEndAt !== after.plannedEndAt) {
+      parts.push(`horario ${localTime(before.plannedStartAt)}–${localTime(before.plannedEndAt)} → ` +
+        `${localTime(after.plannedStartAt)}–${localTime(after.plannedEndAt)}`);
+    }
+    if (before.toleranceMinutes !== after.toleranceMinutes) {
+      parts.push(`tolerancia ${before.toleranceMinutes} → ${after.toleranceMinutes} min`);
+    }
+    const tripsKey = (trips) => JSON.stringify(trips.map((t) => [t.sequence, t.routeId, t.plannedStartAt, t.plannedEndAt]));
+    if (tripsKey(before.plannedTrips) !== tripsKey(after.plannedTrips)) {
+      const routesOf = async (trips) => {
+        const labels = [];
+        for (const t of trips) {
+          const r = await db.get(
+            'SELECT l.code, r.direction FROM routes r JOIN lines l ON l.id = r.line_id WHERE r.id = ?', [t.routeId],
+          );
+          labels.push(r ? `${r.code} ${r.direction === 'outbound' ? 'ida' : 'regreso'} ${localTime(t.plannedStartAt)}` : '—');
+        }
+        return labels.join(', ');
+      };
+      parts.push(`recorridos/viajes: ${await routesOf(before.plannedTrips)} → ${await routesOf(after.plannedTrips)}`);
+    }
+    return parts.length ? `Cambió: ${parts.join('; ')}.` : 'Se actualizó la asignación.';
+  }
+
   async function listDrivers() {
     const rows = await db.all(
       `SELECT id, full_name, email, enabled FROM users WHERE role = 'driver' ORDER BY full_name`,
@@ -126,7 +165,7 @@ function createShiftsService({ db, clock }) {
     }
   }
 
-  async function createShift(body) {
+  async function createShift(actor, body) {
     const shift = validateSchedule(parseShiftPayload(body));
     if (Date.parse(shift.plannedEndAt) <= clock.now().getTime()) {
       throw unprocessable('INVALID_TRIP_SCHEDULE', 'No se puede crear un turno que ya terminó.', {
@@ -145,12 +184,26 @@ function createShiftsService({ db, clock }) {
       );
       const id = Number(result.lastInsertRowid);
       await insertPlannedTrips(id, shift.plannedTrips);
+      const auditId = await recordAudit(db, {
+        entityType: 'shift', entityId: id, action: 'created', actorUserId: actor ? actor.userId : null,
+        changes: shift, at: clock.now().toISOString(),
+      });
+      // NTF-02: el conductor recibe el aviso de su nueva asignacion.
+      await notifications.insert({ userId: shift.driverUserId }, {
+        eventBase: `shift_assigned:${id}:${auditId}`,
+        type: 'shift_assigned',
+        title: 'Nuevo turno asignado',
+        body: `Turno #${id}: ${localTime(shift.plannedStartAt)}–${localTime(shift.plannedEndAt)} ` +
+          `con ${shift.plannedTrips.length} viaje(s).`,
+        targetType: 'shift',
+        targetId: id,
+      });
       return id;
     });
     return loadShift(db, clock.now(), shiftId);
   }
 
-  async function updateShift(shiftId, body) {
+  async function updateShift(actor, shiftId, body) {
     const patch = parseShiftPayload(body, { partial: true });
     if (!Object.keys(patch).length) {
       throw unprocessable('INVALID_TRIP_SCHEDULE', 'No se indicaron cambios.', { reason: 'empty_patch' });
@@ -168,6 +221,13 @@ function createShiftsService({ db, clock }) {
           throw conflict('SHIFT_IN_PROGRESS', 'Solo se pueden cancelar turnos que aún no inician.');
         }
         await db.run(`UPDATE shifts SET status = 'cancelled' WHERE id = ?`, [shiftId]);
+        const auditId = await recordAudit(db, {
+          entityType: 'shift', entityId: shiftId, action: 'cancelled', actorUserId: actor ? actor.userId : null,
+          changes: { status: { from: current.status, to: 'cancelled' } }, at: clock.now().toISOString(),
+        });
+        await notifications.emitShiftChanged({
+          shiftId, auditId, driverId: current.driver_user_id, previousDriverId: null, changesText: '', cancelled: true,
+        });
         return;
       }
 
@@ -217,6 +277,21 @@ function createShiftsService({ db, clock }) {
         await db.run('DELETE FROM shift_trips WHERE shift_id = ?', [shiftId]);
         await insertPlannedTrips(shiftId, merged.plannedTrips);
       }
+
+      const before = {
+        driverUserId: current.driver_user_id, vehicleId: current.vehicle_id,
+        plannedStartAt: current.planned_start_at, plannedEndAt: current.planned_end_at,
+        toleranceMinutes: current.tolerance_minutes, plannedTrips: existingTrips,
+      };
+      const changesText = await describeChanges(before, merged);
+      const auditId = await recordAudit(db, {
+        entityType: 'shift', entityId: shiftId, action: 'updated', actorUserId: actor ? actor.userId : null,
+        changes: { before, after: merged, summary: changesText }, at: clock.now().toISOString(),
+      });
+      await notifications.emitShiftChanged({
+        shiftId, auditId, driverId: merged.driverUserId, previousDriverId: current.driver_user_id, changesText,
+        cancelled: false,
+      });
     });
     return loadShift(db, clock.now(), shiftId);
   }
