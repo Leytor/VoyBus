@@ -40,7 +40,11 @@ function sendData(res, data, status = 200, meta) {
 function martinErrorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
 
-  if (err instanceof ApiError) {
+  // Errores propios o con la misma forma (p. ej. ApiError de lib/errors.js que lanza el
+  // middleware de autenticacion compartido): se respeta su estado 4xx y su codigo.
+  const apiLike = err instanceof ApiError || (err && Number.isInteger(err.status) && err.status >= 400 &&
+    err.status < 500 && typeof err.code === 'string' && typeof err.message === 'string');
+  if (apiLike) {
     return res.status(err.status).json({
       error: { code: err.code, message: err.message, details: err.details || {} },
     });
@@ -54,7 +58,10 @@ function martinErrorHandler(err, req, res, next) {
   }
 
   // Restricciones de SQLite que se escaparon de las validaciones previas.
-  if (err && typeof err.code === 'string' && err.code.startsWith('SQLITE_CONSTRAINT')) {
+  // better-sqlite3 usa SQLITE_CONSTRAINT_*; node:sqlite usa ERR_SQLITE_ERROR con el texto de la restriccion.
+  const constraint = err && typeof err.code === 'string' && (err.code.startsWith('SQLITE_CONSTRAINT') ||
+    (err.code === 'ERR_SQLITE_ERROR' && /constraint failed/i.test(err.message || '')));
+  if (constraint) {
     console.error('[martin] Restricción de base de datos:', err.message);
     return res.status(409).json({
       error: { code: 'DATA_CONFLICT', message: 'La operación entra en conflicto con datos existentes.', details: {} },
