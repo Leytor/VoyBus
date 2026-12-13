@@ -5,6 +5,7 @@ const { asyncHandler, sendData, martinErrorHandler } = require('../martin-common
 const { parseId } = require('../martin-common/validate');
 const { createDriverService } = require('./driver.service');
 const { createStopAlertsService } = require('./stopAlerts.service');
+const { actorOf: resolveActor } = require('../martin-common/support');
 
 /**
  * Endpoints del conductor (VEH-01 y VEH-02). Montar bajo /api/v1.
@@ -16,7 +17,8 @@ function createDriverRouter(deps) {
   const alerts = createStopAlertsService(deps, driver);
   const onlyDriver = deps.auth.requireRole('driver');
   const json = express.json({ limit: '20kb' });
-  const actorOf = (req) => deps.auth.getActor(req);
+  const actorOf = (req) => resolveActor(deps, req);
+  const compliance = driver.compliance;
   const router = express.Router();
 
   router.get(
@@ -28,16 +30,52 @@ function createDriverRouter(deps) {
   router.post(
     '/driver/shifts/:shiftId/start',
     onlyDriver,
+    json,
     asyncHandler(async (req, res) => {
-      sendData(res, await driver.startShift(actorOf(req), parseId(req.params.shiftId, 'shiftId')));
+      // VEH-03: el cuerpo opcional { condition, notes } registra el estado de recepcion del bus.
+      sendData(res, await driver.startShift(actorOf(req), parseId(req.params.shiftId, 'shiftId'), req.body || {}));
     }),
   );
 
   router.post(
     '/driver/shifts/:shiftId/finish',
     onlyDriver,
+    json,
     asyncHandler(async (req, res) => {
-      sendData(res, await driver.finishShift(actorOf(req), parseId(req.params.shiftId, 'shiftId')));
+      // VEH-03: el cuerpo opcional { condition, notes } registra el estado de entrega del bus.
+      sendData(res, await driver.finishShift(actorOf(req), parseId(req.params.shiftId, 'shiftId'), req.body || {}));
+    }),
+  );
+
+  // ---------------------------------------------------------------- VEH-03
+
+  router.post(
+    '/driver/shifts/:shiftId/vehicle-condition',
+    onlyDriver,
+    json,
+    asyncHandler(async (req, res) => {
+      const shift = await compliance.recordCondition(actorOf(req), parseId(req.params.shiftId, 'shiftId'), req.body);
+      sendData(res, shift, 201);
+    }),
+  );
+
+  router.post(
+    '/driver/shifts/:shiftId/justification',
+    onlyDriver,
+    json,
+    asyncHandler(async (req, res) => {
+      const shift = await compliance.addJustification(actorOf(req), parseId(req.params.shiftId, 'shiftId'), req.body);
+      sendData(res, shift, 201);
+    }),
+  );
+
+  router.post(
+    '/driver/shifts/:shiftId/incidents',
+    onlyDriver,
+    json,
+    asyncHandler(async (req, res) => {
+      const incident = await compliance.reportIncident(actorOf(req), parseId(req.params.shiftId, 'shiftId'), req.body);
+      sendData(res, incident, 201);
     }),
   );
 

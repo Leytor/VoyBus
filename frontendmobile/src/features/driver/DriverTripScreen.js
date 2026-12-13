@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useMartinApi } from '../martin-common/MartinApiContext';
@@ -11,11 +11,15 @@ import { martinRoutes } from '../martin-common/routes';
 import { useTripGps } from './useTripGps';
 import { useStopAlerts } from './useStopAlerts';
 import TripMap from './TripMap';
+import MapSheet from '../martin-common/MapSheet';
+import { IncidentModal } from './complianceModals';
 
 /**
  * Viaje en curso del conductor.
  * VEH-01: comparte GPS, muestra estado de la ubicacion y permite finalizar.
  * VEH-02: alertas de parada agrupadas por paradero, en orden del recorrido.
+ * Entrega 3: el mapa domina la pantalla; datos y acciones en un panel inferior plegable.
+ * VEH-03: incidencias del vehiculo o del recorrido sin salir del viaje.
  */
 export default function DriverTripScreen() {
   useScreenAwake();
@@ -26,10 +30,12 @@ export default function DriverTripScreen() {
   const [route, setRoute] = useState(null);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState(null);
+  const [incidentOpen, setIncidentOpen] = useState(false);
+  const [incidentSent, setIncidentSent] = useState(false);
 
   const shifts = usePolling(() => api.getDriverShifts());
   const planned = useMemo(
-    () => (shifts.data || []).flatMap((s) => s.trips.map((t) => ({ ...t, vehicle: s.vehicle }))).find((t) => t.trip && t.trip.tripId === tripId),
+    () => (shifts.data || []).flatMap((s) => s.trips.map((t) => ({ ...t, vehicle: s.vehicle, shiftId: s.id }))).find((t) => t.trip && t.trip.tripId === tripId),
     [shifts.data, tripId],
   );
   const isActive = Boolean(planned && planned.trip.status === 'active');
@@ -86,36 +92,58 @@ export default function DriverTripScreen() {
     );
   }
 
+  const pendingCount = alerts.pending.reduce((sum, p) => sum + p.requestCount, 0);
   return (
     <View style={styles.screen}>
-      <TripMap
-        geometry={route ? route.geometry : []}
-        stops={route ? route.stops : []}
-        lastPassedSequence={lastPassed}
-        requestedSequences={requested}
-        position={gps.position}
-        lineColor={planned.line.colorHex}
-      />
-
-      {alerts.banner ? (
-        <View style={local.alertBanner} accessibilityRole="alert" accessibilityLiveRegion="assertive">
-          <Text style={local.alertText}>🔔 {alerts.banner.text}</Text>
-        </View>
-      ) : null}
-
-      <ScrollView contentContainerStyle={styles.content}>
+      <MapSheet
+        map={
+          <TripMap
+            geometry={route ? route.geometry : []}
+            stops={route ? route.stops : []}
+            lastPassedSequence={lastPassed}
+            requestedSequences={requested}
+            position={gps.position}
+            lineColor={planned.line.colorHex}
+          />
+        }
+        overlay={
+          <>
+            {alerts.banner ? (
+              <View style={local.alertBanner} accessibilityRole="alert" accessibilityLiveRegion="assertive">
+                <Text style={local.alertText}>🔔 {alerts.banner.text}</Text>
+              </View>
+            ) : null}
+            <GpsStatus gps={gps} compact />
+          </>
+        }
+        header={
+          <>
+            <View style={styles.row}>
+              <Badge text={planned.line.code} color={planned.line.colorHex} />
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {directionLabel(planned.direction)} → {planned.endLabel}
+              </Text>
+            </View>
+            <Text style={local.nextStop} numberOfLines={2}>
+              {nextStop ? `Próximo: ${nextStop.sequence}. ${nextStop.name}` : 'Último paradero del recorrido'}
+            </Text>
+            <View style={styles.row}>
+              <Badge
+                text={pendingCount ? `${pendingCount} ${pendingCount === 1 ? 'solicitud' : 'solicitudes'} de parada` : 'Sin solicitudes'}
+                tone={pendingCount ? 'warning' : 'neutral'}
+              />
+              <Text style={styles.muted}>Bus {planned.vehicle.code}</Text>
+            </View>
+          </>
+        }
+      >
         <Card>
-          <View style={styles.row}>
-            <Badge text={planned.line.code} color={planned.line.colorHex} />
-            <Text style={styles.subtitle}>{planned.line.name}</Text>
-          </View>
           <Text style={styles.text}>
-            {directionLabel(planned.direction)}: {planned.startLabel} → {planned.endLabel}
+            {planned.line.name}: {planned.startLabel} → {planned.endLabel}
           </Text>
           <Text style={styles.muted}>
             Vehículo {planned.vehicle.code} · inicio real {formatTime(planned.trip.startedAt, true)}
           </Text>
-          {nextStop ? <Text style={styles.text}>Próximo paradero: {nextStop.sequence}. {nextStop.name}</Text> : null}
         </Card>
 
         <GpsStatus gps={gps} />
@@ -140,9 +168,20 @@ export default function DriverTripScreen() {
           </Text>
         </Card>
 
+        {incidentSent ? <Banner text="Incidencia enviada al administrador." tone="success" /> : null}
+        <Button title="Informar incidencia" variant="secondary" onPress={() => setIncidentOpen(true)} />
         <Banner text={finishError} />
         <Button title="Finalizar viaje" variant="danger" loading={finishing} onPress={finishTrip} />
-      </ScrollView>
+      </MapSheet>
+      <IncidentModal
+        visible={incidentOpen}
+        onCancel={() => setIncidentOpen(false)}
+        onSubmit={async (body) => {
+          await api.reportIncident(planned.shiftId, { ...body, shiftTripId: planned.shiftTripId });
+          setIncidentOpen(false);
+          setIncidentSent(true);
+        }}
+      />
     </View>
   );
 }
@@ -159,7 +198,7 @@ function useScreenAwake() {
   }, []);
 }
 
-function GpsStatus({ gps }) {
+function GpsStatus({ gps, compact = false }) {
   if (gps.permission === 'denied') {
     return <Banner text="La ubicación está desactivada. Habilítala en la configuración del teléfono para compartir tu posición." />;
   }
@@ -175,6 +214,8 @@ function GpsStatus({ gps }) {
     text = `GPS activo · última actualización hace ${gps.secondsWithoutUpdate} s`;
     tone = 'success';
   }
+  // Sobre el mapa solo se muestra el aviso cuando hay un problema (atraso o espera).
+  if (compact && tone === 'success') return null;
   return (
     <View style={{ gap: spacing.xs }}>
       <Banner text={text} tone={tone} />
@@ -185,11 +226,6 @@ function GpsStatus({ gps }) {
 
 const local = StyleSheet.create({
   alertBanner: {
-    position: 'absolute',
-    top: spacing.sm,
-    left: spacing.md,
-    right: spacing.md,
-    zIndex: 10,
     backgroundColor: colors.warning,
     borderRadius: 12,
     padding: spacing.md,
@@ -197,6 +233,7 @@ const local = StyleSheet.create({
     borderColor: colors.primaryDark,
   },
   alertText: { color: colors.text, fontWeight: '800', fontSize: 16 },
+  nextStop: { fontSize: 18, fontWeight: '800', color: colors.text },
   pendingRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

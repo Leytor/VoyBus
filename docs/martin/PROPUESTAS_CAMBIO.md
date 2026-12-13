@@ -114,3 +114,28 @@ La ERS (ADM-03) dice "margen de tolerancia definido por el administrador"; el es
 3. **Hash de contraseñas:** el seed de Martín recibe la función `hashPassword` de Gianny para que los conductores demo puedan iniciar sesión con la autenticación final.
 4. **GPS en segundo plano:** no se implementa. `expo-location` con `watchPositionAsync` solo actualiza con la app abierta, así que la pantalla del viaje mantiene el teléfono encendido. Para el envío en segundo plano habría que usar `startLocationUpdatesAsync`, que requiere un *development build* y no es compatible con Expo Go.
 5. **Mapas:** `react-native-maps` funciona en Expo Go sin API key. Para publicar en tiendas hace falta una API key de Google Maps (fuera del alcance de esta entrega).
+
+---
+
+# Entrega 3 (VEH-03, ADM-01, ADM-02, ADM-04, NTF-01/02/03)
+
+## P10. Tablas nuevas por migración idempotente — Hecho
+`schema.sql` y la copia del contrato no se modifican. Las 8 tablas nuevas se crean con `CREATE TABLE IF NOT EXISTS` en `martin-common/operations.upgrade.js`. Detalle en `ENTREGA3.md §1`.
+
+## P11. Estado de recepción y entrega opcional en la API — Decisión
+`POST /driver/shifts/:id/start|finish` aceptan `{ condition, notes }` opcional, para no romper clientes ni pruebas de la Entrega 2. La app de conductor **siempre** lo pide. Si se quiere hacer obligatorio, basta con cambiar `required` en `shiftCompliance.parseCondition`.
+
+## P12. El conductor solo empeora el estado del bus — Decisión
+Cuando el conductor indica el estado al recibir o entregar el bus, o al informar una incidencia, el estado solo cambia si es más grave (operativo < con observaciones < mantención < fuera de servicio). Volver a "operativo" lo hace el administrador con un motivo (ADM-02).
+
+## P13. Edición de recorridos con viajes en curso — Decisión
+Al iniciar un viaje se guarda el trazado en `trip_route_snapshots`, y `trip_stops` ya era una instantánea de los paraderos. Editar un recorrido afecta solo a los viajes siguientes.
+
+## P14. Avisos dentro de la app, sin push — Decisión
+Esto es coherente con RNF-16 y con Expo Go: no hay procesos en segundo plano. Los avisos que dependen del tiempo se generan por reconciliación al consultar la bandeja o el monitoreo, con deduplicación por `event_key`. Agregar push en el futuro solo requiere un emisor nuevo en `notifications.service.insert`.
+
+## P15. Coordinación con ACC-06 (preferencias de avisos de Gianny) — Pendiente
+Si Gianny agrega preferencias para silenciar tipos de aviso, hay que filtrarlas en `insert` (punto único). Mientras tanto se envían todos los avisos de la tabla de `ENTREGA3.md §3`.
+
+## P16. Resolución de incidencias y auditoría administrativa — Extra
+`POST /admin/incidents/:id/resolve` y `GET /admin/audit-log` no estaban en la lista reservada, pero viven bajo `/admin` (dominio de Martín) y no alteran rutas existentes.

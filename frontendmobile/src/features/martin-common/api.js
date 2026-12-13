@@ -16,7 +16,7 @@ export class ApiRequestError extends Error {
 export function createMartinApi({ baseUrl, getToken }) {
   const root = String(baseUrl || '').replace(/\/+$/, '');
 
-  async function request(method, path, { body, auth = true } = {}) {
+  async function request(method, path, { body, auth = true, withMeta = false } = {}) {
     const headers = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (auth && getToken) {
@@ -59,6 +59,7 @@ export function createMartinApi({ baseUrl, getToken }) {
         details: error.details,
       });
     }
+    if (withMeta) return { data: json ? json.data : null, meta: (json && json.meta) || {} };
     return json ? json.data : null;
   }
 
@@ -73,8 +74,12 @@ export function createMartinApi({ baseUrl, getToken }) {
 
     // --- Conductor (VEH-01, VEH-02)
     getDriverShifts: () => request('GET', '/driver/shifts'),
-    startShift: (shiftId) => request('POST', `/driver/shifts/${shiftId}/start`),
-    finishShift: (shiftId) => request('POST', `/driver/shifts/${shiftId}/finish`),
+    // VEH-03: { condition, notes } = estado en que se recibe / entrega el vehiculo.
+    startShift: (shiftId, handover) => request('POST', `/driver/shifts/${shiftId}/start`, { body: handover || {} }),
+    finishShift: (shiftId, handover) => request('POST', `/driver/shifts/${shiftId}/finish`, { body: handover || {} }),
+    recordVehicleCondition: (shiftId, body) => request('POST', `/driver/shifts/${shiftId}/vehicle-condition`, { body }),
+    addShiftJustification: (shiftId, body) => request('POST', `/driver/shifts/${shiftId}/justification`, { body }),
+    reportIncident: (shiftId, body) => request('POST', `/driver/shifts/${shiftId}/incidents`, { body }),
     startTrip: (shiftTripId) => request('POST', `/driver/shift-trips/${shiftTripId}/start`),
     sendLocation: (tripId, sample) => request('POST', `/driver/trips/${tripId}/locations`, { body: sample }),
     finishTrip: (tripId) => request('POST', `/driver/trips/${tripId}/finish`),
@@ -87,6 +92,39 @@ export function createMartinApi({ baseUrl, getToken }) {
     getAdminShifts: (params = {}) => request('GET', `/admin/shifts${query(params)}`),
     createShift: (body) => request('POST', '/admin/shifts', { body }),
     updateShift: (shiftId, body) => request('PATCH', `/admin/shifts/${shiftId}`, { body }),
+    getAdminShift: (shiftId) => request('GET', `/admin/shifts/${shiftId}`),
+
+    // --- ADM-02 conductores, vehiculos e incidencias
+    getAdminDriver: (id) => request('GET', `/admin/drivers/${id}`),
+    createDriver: (body) => request('POST', '/admin/drivers', { body }),
+    updateDriver: (id, body) => request('PATCH', `/admin/drivers/${id}`, { body }),
+    getAdminVehicle: (id) => request('GET', `/admin/vehicles/${id}`),
+    createVehicle: (body) => request('POST', '/admin/vehicles', { body }),
+    updateVehicle: (id, body) => request('PATCH', `/admin/vehicles/${id}`, { body }),
+    changeVehicleStatus: (id, body) => request('POST', `/admin/vehicles/${id}/status`, { body }),
+    getIncidents: (params = {}) => request('GET', `/admin/incidents${query(params)}`),
+    resolveIncident: (id, body) => request('POST', `/admin/incidents/${id}/resolve`, { body }),
+
+    // --- ADM-01 red
+    getAdminLines: () => request('GET', '/admin/lines'),
+    getAdminLine: (id) => request('GET', `/admin/lines/${id}`),
+    createLine: (body) => request('POST', '/admin/lines', { body }),
+    updateLine: (id, body) => request('PATCH', `/admin/lines/${id}`, { body }),
+    getAdminRoute: (id) => request('GET', `/admin/routes/${id}`),
+    createRoute: (body) => request('POST', '/admin/routes', { body }),
+    updateRoute: (id, body) => request('PATCH', `/admin/routes/${id}`, { body }),
+    replaceRouteStops: (id, body) => request('PUT', `/admin/routes/${id}/stops`, { body }),
+    getAdminStops: (params = {}) => request('GET', `/admin/stops${query(params)}`),
+    getAdminStop: (id) => request('GET', `/admin/stops/${id}`),
+    createStop: (body) => request('POST', '/admin/stops', { body }),
+    updateStop: (id, body) => request('PATCH', `/admin/stops/${id}`, { body }),
+
+    // --- ADM-04 monitoreo
+    getOperations: (lineId) => request('GET', `/admin/operations${query({ lineId })}`),
+
+    // --- NTF-01/02/03: inbox = 'me' (pasajero/invitado) | 'driver' | 'admin'
+    getNotifications: (inbox) => request('GET', `/${inbox}/notifications${query({ limit: 50 })}`, { withMeta: true }),
+    markNotificationRead: (inbox, id) => request('POST', `/${inbox}/notifications/${id}/read`),
 
     // --- Catalogo (endpoints publicos de Gianny, RED-01)
     getLines: () => request('GET', `/lines${query({ page: 1, pageSize: 100 })}`, { auth: false }),

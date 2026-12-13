@@ -12,6 +12,13 @@ const DEFAULT_CONFIG = Object.freeze({
   staleAfterSeconds: 30,
   // Ventana para iniciar un turno antes de su hora planificada.
   shiftEarlyStartMinutes: 120,
+  // Avisos (NTF): anticipacion del aviso de turno y ventana de revision del admin.
+  notifications: {
+    shiftReminderMinutes: 60,
+    adminLookbackHours: 12,
+  },
+  // ADM-01: zona de servicio para validar coordenadas de paraderos (region de Antofagasta).
+  serviceArea: { minLatitude: -24.6, maxLatitude: -22.0, minLongitude: -71.0, maxLongitude: -69.0 },
   gps: {
     // Lecturas con peor precision se rechazan y no cuentan como validas.
     maxAccuracyMeters: 100,
@@ -45,12 +52,22 @@ function resolveConfig(overrides = {}) {
     pollIntervalMs: readNumberEnv('VOYBUS_POLL_INTERVAL_MS'),
     staleAfterSeconds: readNumberEnv('VOYBUS_GPS_STALE_SECONDS'),
   };
-  const merged = { ...DEFAULT_CONFIG, gps: { ...DEFAULT_CONFIG.gps } };
+  const merged = {
+    ...DEFAULT_CONFIG,
+    gps: { ...DEFAULT_CONFIG.gps },
+    notifications: { ...DEFAULT_CONFIG.notifications },
+    serviceArea: { ...DEFAULT_CONFIG.serviceArea },
+  };
+  const area = String(process.env.VOYBUS_SERVICE_AREA || '').split(',').map(Number);
+  if (area.length === 4 && area.every(Number.isFinite)) {
+    const [minLatitude, maxLatitude, minLongitude, maxLongitude] = area;
+    merged.serviceArea = { minLatitude, maxLatitude, minLongitude, maxLongitude };
+  }
   for (const [key, value] of Object.entries(fromEnv)) {
     if (value !== undefined) merged[key] = value;
   }
   for (const [key, value] of Object.entries(overrides)) {
-    if (key === 'gps' && value) merged.gps = { ...merged.gps, ...value };
+    if (['gps', 'notifications', 'serviceArea'].includes(key) && value) merged[key] = { ...merged[key], ...value };
     else if (value !== undefined) merged[key] = value;
   }
   return merged;

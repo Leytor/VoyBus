@@ -78,3 +78,32 @@ export function coordinates(latitude, longitude) {
   if (typeof latitude !== 'number' || typeof longitude !== 'number') return '—';
   return `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
 }
+
+export const INCIDENT_CATEGORY = { vehicle: 'Vehículo', route: 'Recorrido' };
+
+export const HANDOVER_OPTIONS = [
+  { value: 'operational', label: 'Operativo' },
+  { value: 'operational_with_notes', label: 'Con observaciones' },
+  { value: 'out_of_service', label: 'Fuera de servicio' },
+];
+
+export const STATUS_SOURCE = {
+  admin: 'Administrador',
+  driver_handover: 'Conductor (recepción/entrega)',
+  driver_incident: 'Conductor (incidencia)',
+};
+
+export function formatDateTime(iso) {
+  if (!iso) return '—';
+  return `${formatDate(iso)} ${formatTime(iso)}`;
+}
+
+/** Mensajes de validación del backend (details) como texto legible. */
+export function detailsText(error) {
+  const details = error && error.details;
+  if (!details || typeof details !== 'object') return '';
+  return Object.entries(details)
+    .filter(([, v]) => typeof v === 'string')
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+}

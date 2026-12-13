@@ -1,5 +1,7 @@
 # Módulos de Martín — guía de integración (contrato v1.1)
 
+> **Entrega 3:** VEH-03, ADM-01, ADM-02, ADM-04 y NTF-01/02/03 están documentados en [`ENTREGA3.md`](ENTREGA3.md) (rutas, tablas, avisos, pantallas, pruebas y puntos a probar con Gianny). Esta guía conserva lo de la Entrega 2.
+
 **Requerimientos:**
 
 | Requerimiento | Nombre |
