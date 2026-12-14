@@ -1,12 +1,13 @@
 import React,{useCallback,useState} from 'react';
 import {Text,Pressable} from 'react-native';
 import {router,useFocusEffect} from 'expo-router';
-import {ActionButton,Loading,Panel,Screen,Title,Warning,textStyles} from '../components/UI';
+import {ActionButton,Loading,Panel,Screen,Title,Warning,useTextStyles} from '../components/UI';
 import {api} from '../lib/api';
 import {Stop} from '../lib/types';
 import {useAuth} from '../contexts/AuthContext';
-import {colors} from '../lib/theme';
+import {usePalette} from '../lib/theme';
 export default function Favorites(){
+  const textStyles=useTextStyles();const colors=usePalette();
   const {actor}=useAuth(),registered=actor?.actorType==='user'&&actor.user.role==='passenger';
   const [items,setItems]=useState<Stop[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
   useFocusEffect(useCallback(()=>{

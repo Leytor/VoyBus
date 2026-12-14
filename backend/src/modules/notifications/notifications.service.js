@@ -50,6 +50,17 @@ function createNotificationsService({ db, clock, config }) {
 
   /** Inserta un aviso si no existe su event_key. Devuelve true si se creo. */
   async function insert(recipient, { eventBase, type, title, body, targetType = null, targetId = null }) {
+    // Preferencias del pasajero (ACC-06). Sin perfil, conservar los avisos por defecto.
+    // Las alertas operativas de conductor/administrador y los invitados no se filtran.
+    const category = { stop_next: 'trip', trip_finished_early: 'trip', incident: 'incidents', line_suspended: 'favorites' }[type];
+    if (recipient.userId && category && await db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='account_profiles'")) {
+      const profile = await db.get("SELECT p.notification_types FROM account_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=? AND u.role='passenger'", [recipient.userId]);
+      if (profile) {
+        let preferences = {};
+        try { preferences = JSON.parse(profile.notification_types); } catch (_) { /* Preferencias por defecto. */ }
+        if (preferences?.[category] === false) return false;
+      }
+    }
     const eventKey = `${eventBase}:${recipientSuffix(recipient)}`;
     const result = await db.run(
       `INSERT OR IGNORE INTO notifications

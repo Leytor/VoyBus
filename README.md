@@ -1,17 +1,12 @@
-# VoyBus — versión integrada para la rama GiannyParedes
+# VoyBus — Entrega 3 integrada
 
-Proyecto combinado **sin fusionar historiales Git**. Este paquete está diseñado para copiarse
-sobre el clon de `VoyBus` en la rama `GiannyParedes` después de incorporar los commits de `dev`.
+Proyecto integrado sobre el `dev` recibido después del PR #3 de Martín, con el bloque ACC-01 a ACC-07 de Gianny, mapas de pasajero y conexión de las notificaciones. No incluye historial Git ni datos de ejecución.
 
-- `backend/`: servidor Express único: autenticación + RED-01, RED-02(paraderos), VIA-01/02/03 de Gianny;
-  rutas de RED-02(vehículos), VEH-01, VEH-02 y ADM-03 de Martín.
-- `frontendmobile/`: una aplicación Expo Router SDK58 con pantallas de ambos equipos.
-- `docs/INTEGRACION_GITHUB_DESKTOP.md`: instrucciones detalladas.
+- [Guía de arranque y verificación integrada](docs/ENTREGA3_INTEGRADA.md)
+- [Pruebas de cuentas y configuración de correo](docs/ENTREGA3_GIANNY.md)
+- [Módulos de operación y avisos](docs/martin/ENTREGA3.md)
+- [Contrato técnico](docs/ACUERDO_TECNICO_ENTREGA3.md)
 
-Se conservaron los contratos SQLite/API existentes. Se agregó un `db:seed:martin` para
-cargar los datos de conductor. El token de sesión es único y los permisos se validan en el backend.
+Node.js >=22.13. Frontend Expo, backend Express y base SQLite con migraciones aditivas. El seed utiliza datos ficticios. No se deben publicar `.env`, bases SQLite, bandejas de correo o claves TOTP.
 
-**Estado de validación:** integración de servicios verificable mediante `tests/integration.test.js`.
-No implica que la ejecución final de las pantallas GPS/audio en el teléfono ya esté validada.
-
-**Antes de copiar al repositorio, haz una copia de seguridad de la carpeta clonada.**
+Verificación de integración: 88/88 pruebas del backend y TypeScript sin errores; arranque HTTP real con base nueva y consulta por los tres roles comprobados. Falta validación en Expo Go/Android y verificación de todos los criterios RF/RNF de la ERS final. No equivale a certificar los 39 requisitos.

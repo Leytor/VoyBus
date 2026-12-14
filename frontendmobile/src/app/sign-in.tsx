@@ -1,20 +1,12 @@
 import React,{useState} from 'react';
-import {Text} from 'react-native';
+import {Text,Pressable} from 'react-native';
 import {router} from 'expo-router';
-import {ActionButton,Panel,Screen,TextField,Title,Warning,textStyles} from '../components/UI';
+import {ActionButton,Panel,Screen,TextField,Title,Warning,useTextStyles} from '../components/UI';
 import {useAuth} from '../contexts/AuthContext';
-export default function SignIn(){
-  const {signIn,ensureGuest}=useAuth();
-  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const login=async()=>{setBusy(true);setError('');try{await signIn(email.trim(),password);router.replace('/');}catch(e){setError(e instanceof Error?e.message:'No se pudo iniciar sesión.');}finally{setBusy(false);}};
-  const guest=async()=>{setBusy(true);setError('');try{await ensureGuest();router.replace('/connect');}catch(e){setError(e instanceof Error?e.message:'No se pudo iniciar como invitado.');}finally{setBusy(false);}};
-  return <Screen><Title subtitle="Accede con tu cuenta de pasajero, conductor o administrador.">Iniciar sesión</Title>
-    {error?<Warning message={error}/>:null}
-    <Panel><TextField label="Correo electrónico" keyboardType="email-address" placeholder="usuario@correo.cl" value={email} onChangeText={setEmail}/>
-      <TextField label="Contraseña" placeholder="Tu contraseña" secureTextEntry value={password} onChangeText={setPassword}/>
-      <ActionButton label={busy?'Ingresando...':'Ingresar'} disabled={busy||!email||!password} onPress={()=>{void login();}}/>
-    </Panel>
-    <Panel><Text style={textStyles.heading}>¿No tienes cuenta?</Text><Text style={textStyles.muted}>Puedes consultar líneas sin entrar y solicitar una parada como invitado.</Text>
-      <ActionButton label="Continuar como invitado" variant="secondary" disabled={busy} onPress={()=>{void guest();}}/></Panel>
-  </Screen>;
+export default function SignIn(){const {signIn,completeTwoFactor,ensureGuest}=useAuth(),styles=useTextStyles();const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[show,setShow]=useState(false),[challenge,setChallenge]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'No se pudo completar.');}finally{setBusy(false);}};
+ const login=()=>run(async()=>{if(challenge){await completeTwoFactor(challenge,code);router.replace('/');}else{const next=await signIn(email.trim(),password);if(next){setChallenge(next);setPassword('');}else router.replace('/');}});
+ return <Screen><Title subtitle="Accede con tu correo o continúa como invitado.">Iniciar sesión</Title>{error?<Warning message={error}/>:null}<Panel>{challenge?<><Text style={styles.body}>Ingresa el código de seis dígitos de tu aplicación autenticadora.</Text><TextField label="Código de autenticación" placeholder="123456" value={code} onChangeText={setCode}/><ActionButton label="Volver al acceso" variant="outline" onPress={()=>{setChallenge('');setCode('');}}/></>:<><TextField label="Correo electrónico" keyboardType="email-address" placeholder="usuario@correo.cl" value={email} onChangeText={setEmail}/><TextField label="Contraseña" placeholder="Tu contraseña" secureTextEntry={!show} value={password} onChangeText={setPassword}/><ActionButton label={show?'Ocultar contraseña':'Mostrar contraseña'} variant="outline" onPress={()=>setShow(!show)}/></>}
+ <ActionButton label={busy?'Procesando...':challenge?'Verificar código':'Ingresar'} disabled={busy||(challenge?code.length!==6:!email||!password)} onPress={()=>{void login();}}/></Panel>
+ {!challenge?<Panel><ActionButton label="Crear cuenta" onPress={()=>router.push('/register')}/><ActionButton label="Recuperar contraseña" variant="outline" onPress={()=>router.push('/forgot-password')}/><ActionButton label="Verificar correo" variant="outline" onPress={()=>router.push('/verify-email')}/><ActionButton label="Continuar como invitado" variant="secondary" disabled={busy} onPress={()=>{void run(async()=>{await ensureGuest();router.replace('/');});}}/></Panel>:null}</Screen>;
 }

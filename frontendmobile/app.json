@@ -5,7 +5,7 @@
     "scheme": "voybus",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
@@ -23,7 +23,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "VoyBus necesita usar la cámara para escanear el código QR del vehículo.",
+          "cameraPermission": "VoyBus necesita la cámara para escanear el código QR del vehículo y tomar una foto de perfil.",
           "barcodeScannerEnabled": true
         }
       ],

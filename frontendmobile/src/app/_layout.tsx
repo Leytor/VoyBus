@@ -1,25 +1,12 @@
-import React from 'react';
-import {Stack} from 'expo-router';
-import {StatusBar} from 'expo-status-bar';
-import {AuthProvider} from '../contexts/AuthContext';
-import {colors} from '../lib/theme';
-import {API_BASE,getToken} from '../lib/api';
-import {createMartinApi,MartinApiProvider} from '../features/martin-index';
-const martinApi = createMartinApi({baseUrl:`${API_BASE}/api/v1`,getToken});
-export default function RootLayout(){return <AuthProvider><MartinApiProvider api={martinApi}><StatusBar style="light"/><Stack screenOptions={{headerStyle:{backgroundColor:colors.primary},headerTintColor:colors.white,headerTitleStyle:{fontWeight:'700'},contentStyle:{backgroundColor:colors.background}}}>
-  <Stack.Screen name="index" options={{title:'VoyBus'}}/>
-  <Stack.Screen name="lines/index" options={{title:'Líneas'}}/>
-  <Stack.Screen name="lines/[lineId]" options={{title:'Recorridos de línea'}}/>
-  <Stack.Screen name="routes/[routeId]" options={{title:'Detalle de recorrido'}}/>
-  <Stack.Screen name="stops/index" options={{title:'Paraderos'}}/>
-  <Stack.Screen name="stops/[stopId]" options={{title:'Detalle del paradero'}}/>
-  <Stack.Screen name="favorites" options={{title:'Mis favoritos'}}/>
-  <Stack.Screen name="connect" options={{title:'Vincular vehículo'}}/>
-  <Stack.Screen name="trip" options={{title:'Mi viaje'}}/>
-  <Stack.Screen name="sign-in" options={{title:'Iniciar sesión'}}/>
-  <Stack.Screen name="vehicles/index" options={{title:'Vehículos activos'}}/>
-  <Stack.Screen name="driver/index" options={{title:'Turnos del conductor'}}/>
-  <Stack.Screen name="driver/trip/[tripId]" options={{title:'Viaje del conductor'}}/>
-  <Stack.Screen name="admin/index" options={{title:'Administrar turnos'}}/>
-  <Stack.Screen name="admin/shift" options={{title:'Editar turno'}}/>
-</Stack></MartinApiProvider></AuthProvider>;}
+import React from 'react';import {Stack} from 'expo-router';import {StatusBar} from 'expo-status-bar';import {AuthProvider,useAuth} from '../contexts/AuthContext';import {PreferencesProvider} from '../contexts/PreferencesContext';import {usePalette} from '../lib/theme';import {API_BASE,getToken} from '../lib/api';import {createMartinApi,MartinApiProvider} from '../features/martin-index';import {Loading} from '../components/UI';
+const martinApi=createMartinApi({baseUrl:`${API_BASE}/api/v1`,getToken});
+function Navigation(){const colors=usePalette(),{actor,ready}=useAuth();const role=actor?.actorType==='user'?actor.user.role:null;if(!ready)return <Loading/>;return <><StatusBar style="light"/><Stack screenOptions={{headerStyle:{backgroundColor:colors.primary},headerTintColor:'#FFFFFF',headerTitleStyle:{fontWeight:'700'},contentStyle:{backgroundColor:colors.background}}}>
+ <Stack.Screen name="index" options={{title:'VoyBus'}}/><Stack.Screen name="lines/index" options={{title:'Líneas'}}/><Stack.Screen name="lines/[lineId]" options={{title:'Recorridos de línea'}}/><Stack.Screen name="routes/[routeId]" options={{title:'Detalle de recorrido'}}/><Stack.Screen name="stops/index" options={{title:'Paraderos'}}/><Stack.Screen name="stops/[stopId]" options={{title:'Detalle del paradero'}}/><Stack.Screen name="connect" options={{title:'Vincular vehículo'}}/><Stack.Screen name="sign-in" options={{title:'Iniciar sesión'}}/><Stack.Screen name="register" options={{title:'Crear cuenta'}}/><Stack.Screen name="verify-email" options={{title:'Verificar correo'}}/><Stack.Screen name="forgot-password" options={{title:'Recuperar contraseña'}}/><Stack.Screen name="vehicles/index" options={{title:'Vehículos activos'}}/>
+ <Stack.Screen name="trip" options={{title:'Mi viaje'}}/>
+ <Stack.Protected guard={!!actor}><Stack.Screen name="notifications/index" options={{title:'Avisos'}}/></Stack.Protected>
+ <Stack.Protected guard={!!role}><Stack.Screen name="profile" options={{title:'Mi perfil',gestureEnabled:false}}/><Stack.Screen name="change-password" options={{title:'Cambiar contraseña'}}/><Stack.Screen name="two-factor" options={{title:'Verificación en dos pasos'}}/></Stack.Protected>
+ <Stack.Protected guard={role==='passenger'}><Stack.Screen name="preferences" options={{title:'Preferencias'}}/><Stack.Screen name="history" options={{title:'Historial'}}/><Stack.Screen name="favorites" options={{title:'Mis favoritos'}}/></Stack.Protected>
+ <Stack.Protected guard={role==='driver'}><Stack.Screen name="driver/index" options={{title:'Turnos del conductor'}}/><Stack.Screen name="driver/trip/[tripId]" options={{title:'Viaje del conductor'}}/></Stack.Protected>
+ <Stack.Protected guard={role==='admin'}><Stack.Screen name="admin/index" options={{title:'Monitoreo'}}/><Stack.Screen name="admin/shift" options={{title:'Editar turno'}}/><Stack.Screen name="admin/shifts"/><Stack.Screen name="admin/network"/><Stack.Screen name="admin/line"/><Stack.Screen name="admin/route"/><Stack.Screen name="admin/stop"/><Stack.Screen name="admin/fleet"/><Stack.Screen name="admin/driver"/><Stack.Screen name="admin/vehicle"/><Stack.Screen name="admin/incidents"/></Stack.Protected>
+ </Stack></>;}
+export default function RootLayout(){return <AuthProvider><PreferencesProvider><MartinApiProvider api={martinApi}><Navigation/></MartinApiProvider></PreferencesProvider></AuthProvider>;}
