@@ -15,6 +15,7 @@ function getDb() {
 }
 function applySchema(db = getDb()) {
   db.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'database', 'schema.sql'), 'utf8'));
+  require('../modules/accounts/upgrade').upgrade(db);
   return db;
 }
 function transaction(db, fn) {

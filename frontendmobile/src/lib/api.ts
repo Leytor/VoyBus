@@ -10,10 +10,10 @@ export async function setToken(token:string|null){
   if(token)await SecureStore.setItemAsync(TOKEN_KEY,token);
   else await SecureStore.deleteItemAsync(TOKEN_KEY);
 }
-export async function api<T>(path:string,options:{method?:'GET'|'POST'|'PUT'|'DELETE';body?:unknown;authenticate?:boolean}={}):Promise<T>{
+export async function api<T>(path:string,options:{method?:'GET'|'POST'|'PUT'|'DELETE'|'PATCH';body?:unknown;authenticate?:boolean;tokenOverride?:string}={}):Promise<T>{
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
-  const token=options.authenticate===false?null:await getToken();
+  const token=options.tokenOverride??(options.authenticate===false?null:await getToken());
   try {
     const response=await fetch(`${API_BASE}/api/v1${path}`,{
       method:options.method||'GET',

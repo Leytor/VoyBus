@@ -1,13 +1,14 @@
 import React,{useCallback,useState} from 'react';
 import {Text,Pressable} from 'react-native';
 import {useFocusEffect,useLocalSearchParams,router} from 'expo-router';
-import {ActionButton,Loading,Panel,Screen,Title,Warning,textStyles} from '../../components/UI';
+import {ActionButton,Loading,Panel,Screen,Title,Warning,useTextStyles} from '../../components/UI';
 import {RouteMap} from '../../components/RouteMap';
 import {api,directionLabel} from '../../lib/api';
 import {StopDetail,Stop} from '../../lib/types';
 import {useAuth} from '../../contexts/AuthContext';
-import {colors} from '../../lib/theme';
+import {usePalette} from '../../lib/theme';
 export default function StopDetailScreen(){
+  const textStyles=useTextStyles();const colors=usePalette();
   const {stopId}=useLocalSearchParams<{stopId:string}>();
   const {actor}=useAuth(),registered=actor?.actorType==='user'&&actor.user.role==='passenger';
   const [stop,setStop]=useState<StopDetail|null>(null),[favorite,setFavorite]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false);

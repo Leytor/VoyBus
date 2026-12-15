@@ -2,12 +2,13 @@ import React,{useEffect,useState} from 'react';
 import {Text,View} from 'react-native';
 import {CameraView,useCameraPermissions} from 'expo-camera';
 import {router} from 'expo-router';
-import {ActionButton,Panel,Screen,TextField,Title,Warning,textStyles} from '../components/UI';
+import {ActionButton,Panel,Screen,TextField,Title,Warning,useTextStyles} from '../components/UI';
 import {api,directionLabel,qrVehicleCode} from '../lib/api';
 import {VehicleResolution,TripLink} from '../lib/types';
 import {useAuth} from '../contexts/AuthContext';
-import {colors} from '../lib/theme';
+import {usePalette} from '../lib/theme';
 export default function Connect(){
+  const textStyles=useTextStyles();const colors=usePalette();
   const {ensureGuest,actor}=useAuth();
   const [code,setCode]=useState(''),[vehicle,setVehicle]=useState<VehicleResolution|null>(null),[scanning,setScanning]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [permission,requestPermission]=useCameraPermissions();

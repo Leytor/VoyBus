@@ -22,20 +22,14 @@ function issueSession(db, userId = null) {
   else db.prepare(`INSERT INTO ${table} (user_id, token_hash, expires_at) VALUES (?, ?, ?)`).run(userId, hashToken(token), expiresAt);
   return { token, expiresAt };
 }
-function login(db, email, password) {
-  assert(typeof email === 'string' && typeof password === 'string' && email.length <= 254 && password.length <= 256, 400, 'INVALID_CREDENTIALS', 'Credenciales inválidas.');
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = lower(?)').get(email.trim());
-  assert(user && user.enabled && verifyPassword(password, user.password_hash), 401, 'INVALID_CREDENTIALS', 'Correo o contraseña incorrectos.');
-  const session = issueSession(db, user.id);
-  return { ...session, user: { id: user.id, role: user.role, fullName: user.full_name } };
-}
+function login(db,email,password){return require('../modules/accounts/service').login(db,email,password);}
 function guest(db) { return { ...issueSession(db), actorType: 'guest' }; }
 function resolveToken(db, token) {
   if (!token || !/^[A-Za-z0-9_-]{30,160}$/.test(token)) return null;
   const digest = hashToken(token);
   const user = db.prepare(`SELECT u.id, u.full_name AS fullName, u.role, s.id AS sessionId
     FROM user_sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.enabled = 1`).get(digest, now());
+    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.enabled = 1 AND (u.role <> 'passenger' OR u.verified_at IS NOT NULL)`).get(digest, now());
   if (user) return { type: 'user', ...user };
   const visitor = db.prepare('SELECT id FROM guest_sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?').get(digest, now());
   return visitor ? { type: 'guest', guestSessionId: visitor.id, role: 'guest' } : null;
@@ -61,4 +55,4 @@ function middleware(db, roles = ['passenger', 'driver', 'admin', 'guest']) {
 function me(actor) {
   return actor.type === 'guest' ? { actorType: 'guest', role: 'guest' } : { actorType: 'user', user: { id: actor.id, role: actor.role, fullName: actor.fullName } };
 }
-module.exports = { hashPassword, verifyPassword, login, guest, resolveToken, revoke, middleware, me };
+module.exports = { issueSession, hashPassword, verifyPassword, login, guest, resolveToken, revoke, middleware, me };

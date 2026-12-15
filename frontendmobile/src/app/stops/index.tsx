@@ -2,12 +2,13 @@ import React,{useCallback,useState} from 'react';
 import {Pressable,Text,View} from 'react-native';
 import {router,useFocusEffect} from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import {Loading,Panel,Screen,TextField,Title,Warning,textStyles} from '../../components/UI';
+import {Loading,Panel,Screen,TextField,Title,Warning,useTextStyles} from '../../components/UI';
 import {RouteMap} from '../../components/RouteMap';
 import {api} from '../../lib/api';
 import {Page,Stop} from '../../lib/types';
-import {colors} from '../../lib/theme';
+import {usePalette} from '../../lib/theme';
 export default function Stops(){
+  const textStyles=useTextStyles();const colors=usePalette();
   const [query,setQuery]=useState(''),[list,setList]=useState<Stop[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true);
   useFocusEffect(useCallback(()=>{
     let alive=true;

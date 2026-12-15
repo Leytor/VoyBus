@@ -19,28 +19,15 @@ function buildApp(db) {
     if(req.method==='OPTIONS')return res.sendStatus(204);
     next();
   });
+  require('./modules/accounts/upgrade').upgrade(db);
+  app.use('/api/v1',require('./modules/accounts/routes').router(db));
+  require('./modules/accounts/routes').web(app,db);
   app.use(express.json({limit:'32kb'}));
   const api=express.Router();
   const requireAny=auth.middleware(db,['passenger','guest']);
   const requireRegistered=auth.middleware(db,['passenger']);
   const requireAuth=auth.middleware(db);
-  // Límite simple de intentos de sesión para el entorno local; reemplazar por almacén central en producción.
-  const loginAttempts=new Map();
-  api.post('/auth/login',(req,res)=>{
-    const key=req.ip||'local';
-    const entry=loginAttempts.get(key)||{attempts:0,until:0};
-    if(Date.now()<entry.until)throw new ApiError(429,'LOGIN_RATE_LIMIT','Demasiados intentos. Vuelve a intentar más tarde.');
-    try {
-      const data=auth.login(db,req.body?.email,req.body?.password);
-      loginAttempts.delete(key); res.json({data});
-    } catch(error) {
-      if(error.code==='INVALID_CREDENTIALS'){
-        entry.attempts++;entry.until=entry.attempts>=5?Date.now()+60000:0;
-        loginAttempts.set(key,entry);
-      }
-      throw error;
-    }
-  });
+  api.post('/auth/login',(req,res)=>res.json({data:auth.login(db,req.body?.email,req.body?.password)}));
   api.post('/auth/guest',(_req,res)=>res.status(201).json({data:auth.guest(db)}));
   api.post('/auth/logout',requireAuth,(req,res)=>{auth.revoke(db,req.rawToken,req.actor);res.json({data:{loggedOut:true}});});
   api.get('/auth/me',requireAuth,(req,res)=>res.json({data:auth.me(req.actor)}));
