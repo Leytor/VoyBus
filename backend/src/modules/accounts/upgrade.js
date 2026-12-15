@@ -14,6 +14,11 @@ function upgrade(db) {
     purpose TEXT NOT NULL, value TEXT, expires_at TEXT NOT NULL, used_at TEXT, attempts INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS idx_account_tokens_user ON account_tokens(user_id,purpose);
+  CREATE TABLE IF NOT EXISTS account_email_codes (
+    token_hash TEXT PRIMARY KEY REFERENCES account_tokens(token_hash) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL, expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 5)
+  );
   CREATE TABLE IF NOT EXISTS account_attempts (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, until_ms INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS favorite_lines (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

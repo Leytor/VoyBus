@@ -13,3 +13,42 @@ test('ACC-05: perfil, alias único, foto, correo diferido y favoritos',async()=>
 test('ACC-06: preferencias válidas, privacidad por defecto y persistencia',()=>{const db=setup();try{const p=a.preferences(db,1);assert.equal(p.shareActivity,false);const updated=a.editPreferences(db,1,{...p,theme:'dark',notificationTypes:{...p.notificationTypes,trip:false}});assert.equal(updated.theme,'dark');assert.equal(a.preferences(db,1).notificationTypes.trip,false);assert.throws(()=>a.editPreferences(db,1,{...p,language:'xx'}),expectCode('INVALID_PREFERENCES'));}finally{db.close();}});
 test('ACC-07: historial y mapa del propio viaje, filtros e histórico tras desactivación',()=>{const db=setup();try{const l=auth.login(db,'pasajero@voybus.local','VoyBus2026!'),actor=auth.resolveToken(db,l.token);const tripId=demoTrip(db);travel.link(db,actor,'VB-010');const future=travel.futureStops(db,actor);travel.submitRequest(db,actor,{tripStopId:future.stops[1].tripStopId,idempotencyKey:crypto.randomUUID()});assert.equal(a.tripMap(db,actor).tripId,tripId);db.prepare("UPDATE trips SET status='finished',finished_at=? WHERE id=?").run(new Date().toISOString(),tripId);travel.syncTripRequestStatuses(db,tripId);const history=a.history(db,1,{});assert.equal(history.data.length,1);assert.equal(history.data[0].closureReason,'trip_finished');assert.equal(a.history(db,2,{}).data.length,0);assert.equal(a.history(db,1,{lineId:'4'}).data.length,0);db.prepare("UPDATE lines SET status='disabled' WHERE id=1").run();assert.equal(a.history(db,1,{}).data.length,1);assert.equal(a.tripMap(db,actor),null);}finally{db.close();}});
 test('Migración repetible y conserva datos base',()=>{const db=setup();try{a.favorite(db,1,1,false);applySchema(db);applySchema(db);assert.equal(a.favorites(db,1).length,1);assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);}finally{db.close();}});
+
+function verificationMail(email){
+  const messages=fs.readdirSync(mail).map(f=>fs.readFileSync(path.join(mail,f),'utf8')).filter(x=>x.startsWith(`Para: ${email}\n`)&&x.includes('Verifica tu correo'));
+  return messages.map(text=>({token:text.match(/token=([A-Za-z0-9_-]{43})/)[1],code:text.match(/Código de verificación \(6 dígitos, válido durante 10 minutos\): (\d{6})/)[1]}));
+}
+function latestActive(db,email){return verificationMail(email).find(m=>db.prepare('SELECT 1 FROM account_tokens WHERE token_hash=? AND used_at IS NULL').get(crypto.createHash('sha256').update(m.token).digest('hex')));}
+test('MEJ-01: código de seis dígitos, ligado al correo y de uso único junto al enlace',async()=>{const db=setup();try{
+  const email='code1@voybus.local';const r=await a.register(db,reg(email));const {code,token}=latestActive(db,email);
+  assert.match(code,/^\d{6}$/);assert.notEqual(code,token);assert.equal(r.code,undefined);assert.equal(r.token,undefined);
+  assert.throws(()=>a.verifyEmail(db,{email:'wrong@voybus.local',code}),expectCode('INVALID_EMAIL_CODE'));
+  assert.equal(a.verifyEmail(db,{email,code}).verified,true);
+  assert.throws(()=>a.verifyEmail(db,{email,code}),expectCode('INVALID_EMAIL_CODE'));assert.throws(()=>a.verifyEmail(db,{token}),expectCode('INVALID_TOKEN'));
+  assert.ok(auth.login(db,email,reg().password).token);
+}finally{db.close();}});
+test('MEJ-01: cinco fallos persisten, bloqueo del código, enlace conserva validez',async()=>{const db=setup();try{
+  const email='code2@voybus.local';await a.register(db,reg(email));const {code,token}=latestActive(db,email);const wrong=code==='000000'?'111111':'000000';
+  for(let i=0;i<5;i++)assert.throws(()=>a.verifyEmail(db,{email,code:wrong}),expectCode('INVALID_EMAIL_CODE'));
+  assert.equal(db.prepare('SELECT attempts FROM account_email_codes').get().attempts,5);
+  assert.throws(()=>a.verifyEmail(db,{email,code}),expectCode('RATE_LIMIT'));
+  db.prepare("UPDATE account_attempts SET until_ms=1 WHERE key LIKE 'email-code:%'").run();
+  assert.throws(()=>a.verifyEmail(db,{email,code}),expectCode('INVALID_EMAIL_CODE'));
+  assert.equal(a.verifyEmail(db,{token}).verified,true);
+}finally{db.close();}});
+test('MEJ-01: vencimiento, reenvío invalida ambos valores y limita solicitudes',async()=>{const db=setup();try{
+  const email='code3@voybus.local';await a.register(db,reg(email));const old=latestActive(db,email);
+  db.prepare('UPDATE account_email_codes SET expires_at=?').run(new Date(Date.now()-1000).toISOString());
+  assert.throws(()=>a.verifyEmail(db,{email,code:old.code}),expectCode('INVALID_EMAIL_CODE'));
+  await a.resend(db,{email});const next=latestActive(db,email);assert.notEqual(old.code,next.code);assert.notEqual(old.token,next.token);
+  await assert.rejects(a.resend(db,{email}),expectCode('RATE_LIMIT'));
+  assert.throws(()=>a.verifyEmail(db,{token:old.token}),expectCode('INVALID_TOKEN'));
+  assert.throws(()=>a.verifyEmail(db,{email,code:old.code}),expectCode('INVALID_EMAIL_CODE'));
+  assert.equal(a.verifyEmail(db,{token:next.token}).verified,true);assert.throws(()=>a.verifyEmail(db,{email,code:next.code}),expectCode('INVALID_EMAIL_CODE'));
+}finally{db.close();}});
+test('MEJ-01: cambio de correo con código móvil y migración de base previa',async()=>{const db=setup();try{
+  db.exec('DROP TABLE account_email_codes');applySchema(db);applySchema(db);
+  const email='code4@voybus.local';await a.editProfile(db,1,{email});const {code}=latestActive(db,email);
+  assert.equal(a.profile(db,1).email,'pasajero@voybus.local');assert.equal(a.verifyEmail(db,{email,code}).verified,true);assert.equal(a.profile(db,1).email,email);
+  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
+}finally{db.close();}});

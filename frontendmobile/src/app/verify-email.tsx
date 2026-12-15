@@ -1,3 +1,30 @@
-import React,{useState} from 'react';import {router,useLocalSearchParams} from 'expo-router';import {ActionButton,Notice,Panel,Screen,TextField,Title,Warning} from '../components/UI';import {api} from '../lib/api';
-const extract=(s:string)=>{const m=s.match(/[?&]token=([^&\s]+)/);return m?decodeURIComponent(m[1]):s.trim();};
-export default function VerifyEmail(){const params=useLocalSearchParams<{email?:string}>();const [email,e]=useState(params.email||''),[token,t]=useState(''),[msg,m]=useState(''),[error,x]=useState(''),[busy,b]=useState(false);async function run(fn:()=>Promise<void>){b(true);x('');m('');try{await fn();}catch(err){x(err instanceof Error?err.message:'Error');}finally{b(false);}}return <Screen><Title>Verificar correo</Title><Notice message="Abre el enlace recibido o pega el código. En el entorno de demostración, el mensaje se guarda en la bandeja local del backend."/>{msg?<Notice message={msg}/>:null}{error?<Warning message={error}/>:null}<Panel><TextField label="Enlace o código" placeholder="Pega el código temporal" value={token} onChangeText={t}/><ActionButton label="Verificar" disabled={busy||!token} onPress={()=>void run(async()=>{await api('/auth/verify-email',{method:'POST',authenticate:false,body:{token:extract(token)}});m('Correo verificado. Ya puedes iniciar sesión.');})}/><ActionButton label="Ir al inicio de sesión" variant="outline" onPress={()=>router.replace('/sign-in')}/></Panel><Panel><TextField label="Correo" keyboardType="email-address" placeholder="correo@ejemplo.cl" value={email} onChangeText={e}/><ActionButton label="Solicitar otro enlace" disabled={busy||!email} variant="secondary" onPress={()=>void run(async()=>{await api('/auth/resend-verification',{method:'POST',authenticate:false,body:{email}});m('Si corresponde, se generó un nuevo mensaje de verificación.');})}/></Panel></Screen>;}
+import React,{useState} from 'react';
+import {router,useLocalSearchParams} from 'expo-router';
+import {ActionButton,Notice,Panel,Screen,TextField,Title,Warning} from '../components/UI';
+import {api} from '../lib/api';
+
+export default function VerifyEmail(){
+  const params=useLocalSearchParams<{email?:string}>();
+  const [email,setEmail]=useState(params.email||''),[code,setCode]=useState('');
+  const [msg,setMsg]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[verified,setVerified]=useState(false);
+  async function run(fn:()=>Promise<void>){
+    setBusy(true);setError('');setMsg('');
+    try{await fn();}catch(err){setError(err instanceof Error?err.message:'Error');}finally{setBusy(false);}
+  }
+  return <Screen>
+    <Title>Verificar correo</Title>
+    <Notice message="Introduce el código de seis dígitos recibido por correo. Es válido durante 10 minutos. También puedes confirmar mediante el enlace del mensaje. En modo demo, consulta la bandeja local del backend."/>
+    {msg?<Notice message={msg}/>:null}{error?<Warning message={error}/>:null}
+    <Panel>
+      {!verified?<>
+        <TextField label="Correo a verificar" keyboardType="email-address" placeholder="correo@ejemplo.cl" value={email} onChangeText={v=>{setEmail(v);setCode('');}}/>
+        <TextField label="Código de seis dígitos" keyboardType="number-pad" maxLength={6} placeholder="000000" value={code} onChangeText={v=>setCode(v.replace(/\D/g,'').slice(0,6))}/>
+        <ActionButton label={busy?'Procesando...':'Verificar correo'} disabled={busy||!email.trim()||code.length!==6} onPress={()=>void run(async()=>{await api('/auth/verify-email',{method:'POST',authenticate:false,body:{email:email.trim(),code}});setVerified(true);setMsg('Correo verificado correctamente.');})}/>
+        <ActionButton label="Solicitar otro código de registro" disabled={busy||!email.trim()} variant="secondary" onPress={()=>void run(async()=>{await api('/auth/resend-verification',{method:'POST',authenticate:false,body:{email:email.trim()}});setCode('');setMsg('Si corresponde, se generó otro mensaje de verificación.');})}/>
+        <Notice message="Si estás verificando un cambio de correo y necesitas otro código, vuelve al perfil y solicita el cambio nuevamente."/>
+      </>:null}
+      <ActionButton label="Ir al inicio de sesión" variant="outline" onPress={()=>router.replace('/sign-in')}/>
+      {router.canGoBack()?<ActionButton label="Volver" variant="outline" onPress={()=>router.back()}/>:null}
+    </Panel>
+  </Screen>;
+}
