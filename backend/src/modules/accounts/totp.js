@@ -12,4 +12,6 @@ function open(s){const [iv,body,last,tag]=s.split(':').map(x=>Buffer.from(x,'hex
 function codeAt(secret,step){const b=Buffer.alloc(8);b.writeBigUInt64BE(BigInt(step));const h=crypto.createHmac('sha1',decode(secret)).update(b).digest();return String((h.readUInt32BE(h[19]&15)&0x7fffffff)%1000000).padStart(6,'0');}
 function validStep(secret,code,last=-1,at=Date.now()){if(!/^\d{6}$/.test(String(code)))return null;const current=Math.floor(at/30000);for(const step of [current,current-1,current+1])if(step>last&&crypto.timingSafeEqual(Buffer.from(codeAt(secret,step)),Buffer.from(String(code))))return step;return null;}
 function setup(email){const secret=encode(crypto.randomBytes(20));const otpauthUri=`otpauth://totp/VoyBus:${encodeURIComponent(email)}?secret=${secret}&issuer=VoyBus&algorithm=SHA1&digits=6&period=30`;const qr=new QRCode(-1,LEVEL.M);qr.addData(otpauthUri);qr.make();return {secret,otpauthUri,qr:qr.modules.map(row=>row.map(Boolean))};}
-module.exports={setup,seal,open,validStep,codeAt};
+// Dominio separado de TOTP: protege códigos cortos frente a una copia de la BD.
+function emailCodeDigest(email,code){return crypto.createHmac('sha256',key()).update('voybus:email-code:v1\0').update(email).update('\0').update(code).digest('hex');}
+module.exports={setup,seal,open,validStep,codeAt,emailCodeDigest};
