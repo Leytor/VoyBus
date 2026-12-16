@@ -1,0 +1,3 @@
+# Diagnóstico del mapa del conductor (MEJ-04c)
+
+Parche sobre MEJ-03/04 y MEJ-04b. No modifica GPS, datos, API ni otros roles. El panel del conductor usa flujo vertical, el mapa mide su espacio y recibe ancho y alto explícitos. El diagnóstico muestra dimensiones, eventos Ready/Loaded y datos válidos. Probar mapa base remonta MapView sin marcadores, polilíneas ni comandos de cámara, conservando GPS y viaje. Ocultar diagnóstico vuelve al mapa del viaje si se estaba probando el base. Ready y Loaded son eventos del componente nativo, no prueba suficiente de que se vean las calles. Comparar con el mapa del administrador en la misma sesión de Expo. El funcionamiento nativo requiere prueba en Android; no es una corrección confirmada.

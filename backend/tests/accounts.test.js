@@ -52,3 +52,60 @@ test('MEJ-01: cambio de correo con código móvil y migración de base previa',a
   assert.equal(a.profile(db,1).email,'pasajero@voybus.local');assert.equal(a.verifyEmail(db,{email,code}).verified,true);assert.equal(a.profile(db,1).email,email);
   assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
 }finally{db.close();}});
+
+function activeResetMail(db,email){
+  const messages=fs.readdirSync(mail).map(f=>fs.readFileSync(path.join(mail,f),'utf8')).filter(x=>x.startsWith(`Para: ${email}\n`)&&x.includes('Recuperación de contraseña VoyBus'));
+  const result=messages.map(text=>({token:text.match(/token=([A-Za-z0-9_-]{43})/)[1],code:text.match(/Código de recuperación \(6 dígitos, válido durante 10 minutos\): (\d{6})/)[1]})).find(m=>db.prepare('SELECT 1 FROM account_tokens WHERE token_hash=? AND used_at IS NULL').get(crypto.createHash('sha256').update(m.token).digest('hex')));
+  assert.ok(result);return result;
+}
+const resetBody={newPassword:'Renew123!',newPasswordConfirmation:'Renew123!'};
+test('MEJ-02: recuperación por código móvil, revocación de sesiones y uso único',async()=>{const db=setup();try{
+  const email='pasajero@voybus.local';const old=auth.login(db,email,'VoyBus2026!');
+  assert.deepEqual(await a.forgot(db,{email}),{accepted:true});const {code,token}=activeResetMail(db,email);
+  assert.match(code,/^\d{6}$/);assert.notEqual(code,token);
+  assert.throws(()=>a.reset(db,{...resetBody,email:'admin@voybus.local',code}),expectCode('INVALID_RESET_CODE'));
+  assert.equal(a.reset(db,{...resetBody,email,code}).updated,true);
+  assert.throws(()=>a.reset(db,{...resetBody,email,code}),expectCode('INVALID_RESET_CODE'));
+  assert.throws(()=>a.reset(db,{...resetBody,token}),expectCode('INVALID_TOKEN'));
+  assert.equal(auth.resolveToken(db,old.token),null);assert.throws(()=>auth.login(db,email,'VoyBus2026!'),expectCode('INVALID_CREDENTIALS'));assert.ok(auth.login(db,email,'Renew123!').token);
+}finally{db.close();}});
+test('MEJ-02: cinco fallos bloquean el código sin invalidar el enlace seguro',async()=>{const db=setup();try{
+  const email='admin@voybus.local';await a.forgot(db,{email});const {code,token}=activeResetMail(db,email);const wrong=code==='000000'?'111111':'000000';
+  for(let i=0;i<5;i++)assert.throws(()=>a.reset(db,{...resetBody,email,code:wrong}),expectCode('INVALID_RESET_CODE'));
+  assert.equal(db.prepare('SELECT attempts FROM account_email_codes').get().attempts,5);
+  assert.throws(()=>a.reset(db,{...resetBody,email,code}),expectCode('RATE_LIMIT'));
+  db.prepare("UPDATE account_attempts SET until_ms=1 WHERE key LIKE 'reset-code:%'").run();
+  assert.throws(()=>a.reset(db,{...resetBody,email,code}),expectCode('INVALID_RESET_CODE'));
+  assert.equal(a.reset(db,{...resetBody,token}).updated,true);
+}finally{db.close();}});
+test('MEJ-02: caducidad, límite de reenvío, invalidación y enlace alternativo',async()=>{const db=setup();try{
+  const email='pasajero@voybus.local';await a.forgot(db,{email});const old=activeResetMail(db,email);
+  db.prepare('UPDATE account_email_codes SET expires_at=?').run(new Date(Date.now()-1000).toISOString());
+  assert.throws(()=>a.reset(db,{...resetBody,email,code:old.code}),expectCode('INVALID_RESET_CODE'));
+  await assert.rejects(a.forgot(db,{email}),expectCode('RATE_LIMIT'));
+  db.prepare("UPDATE account_attempts SET until_ms=1 WHERE key LIKE 'forgot:%'").run();
+  await a.forgot(db,{email});const next=activeResetMail(db,email);assert.notEqual(old.code,next.code);assert.notEqual(old.token,next.token);
+  assert.throws(()=>a.reset(db,{...resetBody,email,code:old.code}),expectCode('INVALID_RESET_CODE'));
+  assert.throws(()=>a.reset(db,{...resetBody,token:old.token}),expectCode('INVALID_TOKEN'));
+  assert.equal(a.reset(db,{...resetBody,token:next.token}).updated,true);
+  assert.throws(()=>a.reset(db,{...resetBody,email,code:next.code}),expectCode('INVALID_RESET_CODE'));
+}finally{db.close();}});
+test('MEJ-02: separación de propósitos y conservación de 2FA tras recuperar contraseña',async()=>{const db=setup();try{
+  const email='reset-totp@voybus.local';const registration=await a.register(db,reg(email));const verify=latestActive(db,email);
+  a.verifyEmail(db,{email,code:verify.code});const s=a.setup2fa(db,registration.userId),step=Math.floor(Date.now()/30000);a.confirm2fa(db,registration.userId,{code:totp.codeAt(s.secret,step-1)});
+  await a.forgot(db,{email});const resetMail=activeResetMail(db,email);assert.notEqual(resetMail.code,verify.code);
+  assert.throws(()=>a.reset(db,{...resetBody,email,code:verify.code}),expectCode('INVALID_RESET_CODE'));
+  assert.throws(()=>a.verifyEmail(db,{email,code:resetMail.code}),expectCode('INVALID_EMAIL_CODE'));
+  assert.throws(()=>a.verifyEmail(db,{token:resetMail.token}),expectCode('INVALID_TOKEN'));
+  assert.equal(a.reset(db,{...resetBody,email,code:resetMail.code}).updated,true);
+  const login=auth.login(db,email,'Renew123!');assert.equal(login.twoFactorRequired,true);assert.equal(login.token,undefined);
+  assert.ok(a.verify2fa(db,{challengeToken:login.challengeToken,code:totp.codeAt(s.secret,step)}).token);
+}finally{db.close();}});
+test('MEJ-02: no se aceptan recuperaciones para el correo anterior ni tokens sin correo asociado',async()=>{const db=setup();try{
+  const email='pasajero@voybus.local';await a.forgot(db,{email});const resetMail=activeResetMail(db,email);
+  await a.editProfile(db,1,{email:'reset-changed@voybus.local'});a.verifyEmail(db,{email:'reset-changed@voybus.local',code:latestActive(db,'reset-changed@voybus.local').code});
+  assert.throws(()=>a.reset(db,{...resetBody,email,code:resetMail.code}),expectCode('INVALID_RESET_CODE'));
+  assert.throws(()=>a.reset(db,{...resetBody,token:resetMail.token}),expectCode('INVALID_TOKEN'));
+  const raw=crypto.randomBytes(32).toString('base64url');db.prepare("INSERT INTO account_tokens(token_hash,user_id,purpose,expires_at) VALUES(?,1,'reset',?)").run(crypto.createHash('sha256').update(raw).digest('hex'),new Date(Date.now()+60000).toISOString());
+  assert.throws(()=>a.reset(db,{...resetBody,token:raw}),expectCode('INVALID_TOKEN'));
+}finally{db.close();}});

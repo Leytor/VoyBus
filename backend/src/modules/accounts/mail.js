@@ -6,7 +6,7 @@ async function deliver(email, purpose, token, code) {
   const base=(process.env.PUBLIC_API_URL||`http://localhost:${process.env.PORT||3000}`).replace(/\/$/,'');
   const url=`${base}/account/${purpose==='reset'?'reset':'verify'}?token=${encodeURIComponent(token)}`;
   const subject=purpose==='reset'?'Recuperación de contraseña VoyBus':'Verifica tu correo en VoyBus';
-  const manual=purpose==='verify'?`Código de verificación (6 dígitos, válido durante 10 minutos): ${code}`:`También puedes copiar el código en la aplicación: ${token}`;
+  const manual=purpose==='reset'?`Código de recuperación (6 dígitos, válido durante 10 minutos): ${code}`:`Código de verificación (6 dígitos, válido durante 10 minutos): ${code}`;
   const text=`${subject}\nAbre este enlace temporal: ${url}\n${manual}\nSi no solicitaste esta operación, ignora este mensaje.`;
   if(process.env.SMTP_URL){
     // Dependencia opcional solo cuando se configura SMTP real.

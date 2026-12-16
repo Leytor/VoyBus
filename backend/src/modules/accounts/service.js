@@ -17,13 +17,13 @@ function makeToken(db,id,purpose,value=null,minutes=30){const raw=crypto.randomB
 // El enlace conserva su token de 256 bits; el código móvil vence en 10 minutos.
 // Ambos identifican la misma operación, que se consume de forma atómica.
 function makeEmailToken(db,id,purpose,email){
-  const t=makeToken(db,id,purpose,email,60);
+  const t=makeToken(db,id,purpose,email,purpose==='reset'?30:60);
   let code, digest;
   do {
     code=String(crypto.randomInt(0,1000000)).padStart(6,'0');
-    digest=totp.emailCodeDigest(email,code);
+    digest=totp.emailCodeDigest(email,code,purpose);
   } while(db.prepare(`SELECT 1 FROM account_email_codes c JOIN account_tokens t ON t.token_hash=c.token_hash
-    WHERE t.value=? AND c.code_hash=? AND t.expires_at>?`).get(email,digest,stamp()));
+    WHERE t.value=? AND c.code_hash IN (?,?) AND t.expires_at>?`).get(email,totp.emailCodeDigest(email,code),totp.emailCodeDigest(email,code,'reset'),stamp()));
   db.prepare('INSERT INTO account_email_codes(token_hash,code_hash,expires_at) VALUES(?,?,?)').run(hash(t.token),digest,new Date(Date.now()+10*60000).toISOString());
   return {...t,code};
 }
@@ -78,9 +78,50 @@ function login(db,email,password){upgrade(db);const key='login:'+hash(emailOf(em
 function verify2fa(db,b){const t=readToken(db,b.challengeToken,['challenge']);const p=ensureProfile(db,t.user_id);const u=db.prepare('SELECT * FROM users WHERE id=? AND enabled=1').get(t.user_id);assert(u&&p.totp_enabled,401,'INVALID_CREDENTIALS','No se pudo verificar el acceso.');const step=totp.validStep(totp.open(p.totp_secret),b.code,p.totp_last_step);if(step===null){db.prepare('UPDATE account_tokens SET attempts=attempts+1 WHERE token_hash=?').run(t.token_hash);assert(false,401,'INVALID_2FA','Código incorrecto o ya utilizado.');}return transaction(db,()=>{consume(db,t);db.prepare('UPDATE account_profiles SET totp_last_step=? WHERE user_id=?').run(step,u.id);return session(db,u);});}
 function setup2fa(db,id){const p=ensureProfile(db,id);assert(!p.totp_enabled,409,'2FA_ENABLED','La verificación en dos pasos ya está activa.');const u=db.prepare('SELECT email FROM users WHERE id=?').get(id),s=totp.setup(u.email);db.prepare('UPDATE account_profiles SET totp_pending=? WHERE user_id=?').run(totp.seal(s.secret),id);return s;}
 function confirm2fa(db,id,b,disable=false){const key='2fa:'+id;checkAttempts(db,key);const p=ensureProfile(db,id),secret=disable?p.totp_secret:p.totp_pending;assert(secret&&(disable?p.totp_enabled:!p.totp_enabled),409,'INVALID_2FA','Configura primero la autenticación.');const step=totp.validStep(totp.open(secret),b.code,disable?p.totp_last_step:-1);if(step===null){failAttempt(db,key);assert(false,422,'INVALID_2FA','Código incorrecto o ya utilizado.');}clearAttempts(db,key);db.prepare('UPDATE account_profiles SET totp_secret=?,totp_pending=NULL,totp_enabled=?,totp_last_step=? WHERE user_id=?').run(disable?null:secret,disable?0:1,disable?-1:step,id);return {enabled:!disable};}
-async function forgot(db,b){const key='forgot:'+hash(emailOf(b.email));checkAttempts(db,key);failAttempt(db,key);const u=db.prepare('SELECT * FROM users WHERE lower(email)=? AND verified_at IS NOT NULL AND enabled=1').get(emailOf(b.email));if(u){const t=makeToken(db,u.id,'reset',null,30);await deliver(u.email,'reset',t.token);}return {accepted:true};}
+async function forgot(db,b){
+  const email=emailOf(b.email),key='forgot:'+hash(email);
+  assert(emailOK(email),422,'INVALID_EMAIL','Introduce un correo válido.');
+  const t=transaction(db,()=>{
+    checkAttempts(db,key);
+    // Misma respuesta para cuentas existentes e inexistentes; una solicitud por minuto.
+    db.prepare('INSERT INTO account_attempts(key,attempts,until_ms) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET attempts=1,until_ms=excluded.until_ms').run(key,Date.now()+60000);
+    const u=db.prepare('SELECT * FROM users WHERE lower(email)=? AND verified_at IS NOT NULL AND enabled=1').get(email);
+    return u?makeEmailToken(db,u.id,'reset',email):null;
+  });
+  if(t)await deliver(email,'reset',t.token,t.code);
+  return {accepted:true};
+}
 function updatePassword(db,id,p){db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(auth().hashPassword(p),id);db.prepare('UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL').run(stamp(),id);db.prepare("UPDATE account_tokens SET used_at=? WHERE user_id=? AND purpose IN ('reset','challenge') AND used_at IS NULL").run(stamp(),id);}
-function reset(db,b){passwordOK(b.newPassword,b.newPasswordConfirmation);return transaction(db,()=>{const t=readToken(db,b.token,['reset']);const u=db.prepare('SELECT * FROM users WHERE id=? AND enabled=1 AND verified_at IS NOT NULL').get(t.user_id);assert(u,422,'INVALID_TOKEN','Enlace inválido.');assert(!auth().verifyPassword(b.newPassword,u.password_hash),422,'SAME_PASSWORD','La nueva contraseña debe ser distinta.');updatePassword(db,u.id,b.newPassword);return {updated:true};});}
+function finishReset(db,t,b){
+  const u=db.prepare('SELECT * FROM users WHERE id=? AND enabled=1 AND verified_at IS NOT NULL').get(t.user_id);
+  // No aceptar operaciones emitidas para un correo anterior ni tokens previos a MEJ-02.
+  assert(u&&t.value===emailOf(u.email),422,'INVALID_TOKEN','Enlace o código inválido. Solicita otro mensaje.');
+  assert(!auth().verifyPassword(b.newPassword,u.password_hash),422,'SAME_PASSWORD','La nueva contraseña debe ser distinta.');
+  updatePassword(db,u.id,b.newPassword);
+  return {updated:true};
+}
+function reset(db,b){
+  passwordOK(b.newPassword,b.newPasswordConfirmation);
+  if(b.code===undefined)return transaction(db,()=>finishReset(db,readToken(db,b.token,['reset']),b));
+  const email=emailOf(b.email),code=b.code,key='reset-code:'+hash(email);
+  assert(emailOK(email)&&typeof code==='string'&&/^\d{6}$/.test(code),422,'INVALID_RESET_CODE','Introduce el correo y un código de seis dígitos.');
+  const result=transaction(db,()=>{
+    checkAttempts(db,key);
+    const now=stamp(),digest=totp.emailCodeDigest(email,code,'reset');
+    const row=db.prepare(`SELECT t.* FROM account_tokens t JOIN account_email_codes c ON c.token_hash=t.token_hash
+      JOIN users u ON u.id=t.user_id WHERE t.value=? AND t.purpose='reset' AND t.used_at IS NULL
+      AND t.expires_at>? AND c.expires_at>? AND c.attempts<5 AND c.code_hash=?
+      AND lower(u.email)=t.value AND u.enabled=1 AND u.verified_at IS NOT NULL`).get(email,now,now,digest);
+    if(row){const done=finishReset(db,row,b);clearAttempts(db,key);return done;}
+    // Confirmar el contador antes de devolver el error al cliente.
+    db.prepare(`UPDATE account_email_codes SET attempts=attempts+1 WHERE attempts<5 AND expires_at>?
+      AND token_hash IN (SELECT token_hash FROM account_tokens WHERE value=? AND purpose='reset' AND used_at IS NULL AND expires_at>?)`).run(now,email,now);
+    failAttempt(db,key);
+    return null;
+  });
+  assert(result,422,'INVALID_RESET_CODE','Código incorrecto, vencido o sin intentos disponibles. Solicita otro código o utiliza el enlace.');
+  return result;
+}
 function changePassword(db,id,b){passwordOK(b.newPassword,b.newPasswordConfirmation);const key='password:'+id;checkAttempts(db,key);const u=db.prepare('SELECT * FROM users WHERE id=?').get(id);if(typeof b.currentPassword!=='string'||b.currentPassword.length>256||!auth().verifyPassword(b.currentPassword,u.password_hash)){failAttempt(db,key);assert(false,401,'INVALID_PASSWORD','Contraseña actual incorrecta.');}assert(b.currentPassword!==b.newPassword,422,'SAME_PASSWORD','La nueva contraseña debe ser distinta.');clearAttempts(db,key);transaction(db,()=>updatePassword(db,id,b.newPassword));return {updated:true};}
 function profile(db,id){const u=db.prepare('SELECT id,full_name AS fullName,email,role,verified_at AS verifiedAt FROM users WHERE id=?').get(id),p=ensureProfile(db,id);return {...u,alias:p.alias,avatar:p.avatar,twoFactorEnabled:!!p.totp_enabled};}
 async function editProfile(db,id,b){const p=profile(db,id),name=b.fullName??p.fullName,alias=b.alias===undefined?p.alias:(b.alias||null),avatar=b.avatar===undefined?p.avatar:b.avatar,email=b.email===undefined?p.email:emailOf(b.email);assert(nameOK(name),422,'INVALID_NAME','Nombre inválido.');assert(alias===null||typeof alias==='string'&&/^[A-Za-z0-9]{1,15}$/.test(alias),422,'INVALID_ALIAS','Alias alfanumérico, sin espacios, máximo 15 caracteres.');assert(alias===null||!db.prepare('SELECT 1 FROM account_profiles WHERE alias=? COLLATE NOCASE AND user_id<>?').get(alias,id),409,'ALIAS_EXISTS','Ese alias ya está ocupado.');assert(avatar===null||typeof avatar==='string'&&avatar.length<=450000&&/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(avatar),422,'INVALID_AVATAR','Imagen inválida o demasiado grande.');assert(emailOK(email)&&uniqueEmail(db,email,id),409,'INVALID_EMAIL','Correo inválido o ya utilizado.');const change=email!==emailOf(p.email);const token=transaction(db,()=>{db.prepare('UPDATE users SET full_name=? WHERE id=?').run(name.trim(),id);db.prepare('UPDATE account_profiles SET alias=?,avatar=? WHERE user_id=?').run(alias,avatar,id);return change?makeEmailToken(db,id,'email_change',email):null;});if(token)await deliver(email,'verify',token.token,token.code);return {...profile(db,id),emailVerificationRequired:change};}

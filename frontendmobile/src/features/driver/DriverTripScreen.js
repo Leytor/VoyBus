@@ -11,7 +11,7 @@ import { martinRoutes } from '../martin-common/routes';
 import { useTripGps } from './useTripGps';
 import { useStopAlerts } from './useStopAlerts';
 import TripMap from './TripMap';
-import MapSheet from '../martin-common/MapSheet';
+import MapSheet from './DriverMapSheet';
 import { IncidentModal } from './complianceModals';
 
 /**
@@ -28,6 +28,7 @@ export default function DriverTripScreen() {
   const api = useMartinApi();
   const router = useRouter();
   const [route, setRoute] = useState(null);
+  const [cameraCommand, setCameraCommand] = useState(null);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState(null);
   const [incidentOpen, setIncidentOpen] = useState(false);
@@ -98,12 +99,14 @@ export default function DriverTripScreen() {
       <MapSheet
         map={
           <TripMap
+            key={tripId}
             geometry={route ? route.geometry : []}
             stops={route ? route.stops : []}
             lastPassedSequence={lastPassed}
             requestedSequences={requested}
             position={gps.position}
             lineColor={planned.line.colorHex}
+            cameraCommand={cameraCommand}
           />
         }
         overlay={
@@ -134,6 +137,12 @@ export default function DriverTripScreen() {
               />
               <Text style={styles.muted}>Bus {planned.vehicle.code}</Text>
             </View>
+            {Platform.OS !== 'web' ? (
+              <View style={[styles.row, { flexWrap: 'wrap' }]}>
+                <Button title="Mi ubicación" compact variant="secondary" disabled={!gps.position} onPress={() => setCameraCommand({ kind: 'position' })} />
+                <Button title="Ver recorrido" compact variant="ghost" disabled={!route || !(route.geometry?.length || route.stops?.length)} onPress={() => setCameraCommand({ kind: 'route' })} />
+              </View>
+            ) : null}
           </>
         }
       >
@@ -217,7 +226,7 @@ function GpsStatus({ gps, compact = false }) {
   // Sobre el mapa solo se muestra el aviso cuando hay un problema (atraso o espera).
   if (compact && tone === 'success') return null;
   return (
-    <View style={{ gap: spacing.xs }}>
+    <View pointerEvents="none" style={{ gap: spacing.xs }}>
       <Banner text={text} tone={tone} />
       {gps.sendError ? <Banner text={`Última lectura no enviada: ${gps.sendError.message}`} tone="warning" /> : null}
     </View>
